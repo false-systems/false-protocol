@@ -1,12 +1,10 @@
 //! RFC 8785 with the platform's integer-only number profile.
 //!
-//! Read wire input before constructing a JSON map. Borrow raw members so we
-//! can distinguish the integer -0 from decimal -0.0, and compare decoded keys
-//! before any map can overwrite duplicates.
-use std::fmt;
+//! Decode members directly: a JSON map would lose duplicates, and enabling
+//! serde_json's raw_value feature would change how other wire types decode.
+use std::{borrow::Cow, fmt};
 
-use serde::de::{Deserializer, MapAccess, Visitor};
-use serde_json::value::RawValue;
+use serde::de::{Deserialize, Deserializer, Error, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -23,10 +21,32 @@ fn invalid(error: impl fmt::Display) -> ProtocolError {
 
 /// Canonicalize JSON on the wire, rejecting duplicate names at every depth.
 pub fn canonical_json_from_slice(input: &[u8]) -> Result<Vec<u8>, ProtocolError> {
-    let raw = serde_json::from_slice(input).map_err(invalid)?;
-    let mut bytes = Vec::new();
-    write_value(raw, &mut bytes, 0)?;
+    let Canonical(bytes) = serde_json::from_slice(&integer_zeros(input)).map_err(invalid)?;
     Ok(bytes)
+}
+
+// serde_json delivers integer -0 as a float, indistinguishable from -0.0.
+// Normalize only the complete integer token, never quoted text or an exponent.
+fn integer_zeros(input: &[u8]) -> Cow<'_, [u8]> {
+    let mut bytes = Cow::Borrowed(input);
+    let mut quoted = false;
+    let mut i = 0;
+    while i < input.len() {
+        match input[i] {
+            b'\\' if quoted => i += 1,
+            b'"' => quoted = !quoted,
+            b'-' if !quoted
+                && input.get(i + 1) == Some(&b'0')
+                && (i == 0 || b" \t\r\n[:,".contains(&input[i - 1]))
+                && (i + 2 == input.len() || b" \t\r\n,]}".contains(&input[i + 2])) =>
+            {
+                bytes.to_mut()[i] = b' ';
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    bytes
 }
 
 /// For values created as JSON. Use `canonical_json_from_slice` on received
@@ -45,99 +65,89 @@ pub fn sha256(value: &Value) -> Result<String, ProtocolError> {
 }
 
 pub fn sha256_without(value: &Value, field: &str) -> Result<String, ProtocolError> {
-    let json = serde_json::to_vec(value).map_err(invalid)?;
-    let mut members = object(&json)?;
-    members.retain(|(key, _)| key != field);
-    let mut bytes = Vec::new();
-    write_object(members, &mut bytes, 0)?;
-    Ok(hash(&bytes))
+    let mut object = value
+        .as_object()
+        .ok_or_else(|| invalid("digest target must be a JSON object"))?
+        .clone();
+    object.remove(field);
+    sha256(&Value::Object(object))
 }
 
 fn hash(bytes: &[u8]) -> String {
     format!("sha256:{:x}", Sha256::digest(bytes))
 }
 
-type Members<'a> = Vec<(String, &'a RawValue)>;
+struct Canonical(Vec<u8>);
 
-fn object(input: &[u8]) -> Result<Members<'_>, ProtocolError> {
-    struct Object;
-    impl<'de> Visitor<'de> for Object {
-        type Value = Members<'de>;
-
-        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-            f.write_str("a JSON object")
-        }
-
-        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
-            let mut members = Vec::new();
-            while let Some(member) = map.next_entry::<String, &RawValue>()? {
-                members.push(member);
-            }
-            Ok(members)
-        }
+impl<'de> Deserialize<'de> for Canonical {
+    fn deserialize<D: Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
+        decoder.deserialize_any(Encoder)
     }
-
-    let mut decoder = serde_json::Deserializer::from_slice(input);
-    let mut members = decoder.deserialize_map(Object).map_err(invalid)?;
-    decoder.end().map_err(invalid)?;
-    members.sort_unstable_by(|(a, _), (b, _)| a.encode_utf16().cmp(b.encode_utf16()));
-    if members.windows(2).any(|pair| pair[0].0 == pair[1].0) {
-        return Err(invalid("duplicate JSON object key"));
-    }
-    Ok(members)
 }
 
-fn write_object(
-    members: Members<'_>,
-    out: &mut Vec<u8>,
-    depth: usize,
-) -> Result<(), ProtocolError> {
-    out.push(b'{');
-    for (i, (key, value)) in members.into_iter().enumerate() {
-        if i != 0 {
-            out.push(b',');
-        }
-        serde_json::to_writer(&mut *out, &key).map_err(invalid)?;
-        out.push(b':');
-        write_value(value, out, depth + 1)?;
-    }
-    out.push(b'}');
-    Ok(())
-}
+struct Encoder;
 
-fn write_value(raw: &RawValue, out: &mut Vec<u8>, depth: usize) -> Result<(), ProtocolError> {
-    // Each raw member starts a new decoder. Keep one nesting limit across them.
-    if depth >= 128 {
-        return Err(invalid("JSON nesting limit exceeded"));
+impl<'de> Visitor<'de> for Encoder {
+    type Value = Canonical;
+
+    fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("JSON with only safe integer numbers")
     }
-    let text = raw.get();
-    match text.as_bytes()[0] {
-        b'{' => write_object(object(text.as_bytes())?, out, depth)?,
-        b'[' => {
-            let elements: Vec<&RawValue> = serde_json::from_str(text).map_err(invalid)?;
-            out.push(b'[');
-            for (i, element) in elements.into_iter().enumerate() {
-                if i != 0 {
-                    out.push(b',');
-                }
-                write_value(element, out, depth + 1)?;
-            }
-            out.push(b']');
-        }
-        b'"' => {
-            let decoded: String = serde_json::from_str(text).map_err(invalid)?;
-            serde_json::to_writer(out, &decoded).map_err(invalid)?;
-        }
-        b'n' | b't' | b'f' => out.extend_from_slice(text.as_bytes()),
-        _ => {
-            let number = text
-                .parse::<i64>()
-                .map_err(|_| invalid("expected a safe JSON integer"))?;
-            if number.unsigned_abs() > (1 << 53) - 1 {
-                return Err(invalid("JSON integer outside safe range"));
-            }
-            serde_json::to_writer(out, &number).map_err(invalid)?;
-        }
+
+    fn visit_unit<E: Error>(self) -> Result<Canonical, E> {
+        Ok(Canonical(b"null".to_vec()))
     }
-    Ok(())
+
+    fn visit_bool<E: Error>(self, value: bool) -> Result<Canonical, E> {
+        Ok(Canonical(value.to_string().into_bytes()))
+    }
+
+    fn visit_str<E: Error>(self, value: &str) -> Result<Canonical, E> {
+        serde_json::to_vec(value).map(Canonical).map_err(E::custom)
+    }
+
+    fn visit_i64<E: Error>(self, value: i64) -> Result<Canonical, E> {
+        if value.unsigned_abs() > (1 << 53) - 1 {
+            return Err(E::custom("JSON integer outside safe range"));
+        }
+        Ok(Canonical(value.to_string().into_bytes()))
+    }
+
+    fn visit_u64<E: Error>(self, value: u64) -> Result<Canonical, E> {
+        self.visit_i64(value.try_into().map_err(E::custom)?)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Canonical, A::Error> {
+        let mut bytes = vec![b'['];
+        while let Some(Canonical(element)) = seq.next_element()? {
+            if bytes.len() > 1 {
+                bytes.push(b',');
+            }
+            bytes.extend(element);
+        }
+        bytes.push(b']');
+        Ok(Canonical(bytes))
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Canonical, A::Error> {
+        let mut members = Vec::new();
+        while let Some(member) = map.next_entry::<String, Canonical>()? {
+            members.push(member);
+        }
+        members.sort_unstable_by(|(a, _), (b, _)| a.encode_utf16().cmp(b.encode_utf16()));
+        if members.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+            return Err(A::Error::custom("duplicate JSON object key"));
+        }
+        let mut bytes = vec![b'{'];
+        for (i, (key, Canonical(value))) in members.into_iter().enumerate() {
+            if i != 0 {
+                bytes.push(b',');
+            }
+            serde_json::to_writer(&mut bytes, &key).map_err(A::Error::custom)?;
+            bytes.push(b':');
+            bytes.extend(value);
+        }
+        bytes.push(b'}');
+        Ok(Canonical(bytes))
+    }
 }

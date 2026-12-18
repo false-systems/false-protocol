@@ -8,6 +8,6 @@ repository = "https://github.com/false-systems/false-protocol"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["raw_value"] }
+serde_json = "1"
 sha2 = "0.10"
 thiserror = "2"

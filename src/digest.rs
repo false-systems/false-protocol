@@ -1,9 +1,6 @@
-//! The default encoder is the integer-only JCS profile. Choose the digest
-//! explicitly: `jcs::sha256` for new contracts, `v1::sha256` for existing ones.
+//! Choose the encoding explicitly: `jcs` for new contracts, `v1` for existing ones.
 pub mod jcs;
 pub mod v1;
-
-pub use jcs::{canonical_json, canonical_json_from_slice};
 
 use crate::error::{ErrorCode, ProtocolError};
 use serde_json::{Map, Value};
@@ -74,7 +71,7 @@ pub fn gate_receipt_id(digest: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::jcs::{sha256, sha256_without};
+    use super::jcs::{canonical_json, canonical_json_from_slice, sha256, sha256_without};
     use serde_json::json;
 
     use super::*;
@@ -86,6 +83,10 @@ mod tests {
             r#"[{"nested":{"a":1,"\u0061":null}}]"#,
             r#"{"x":1e0}"#,
             "-0.0",
+            "-0e0",
+            "[-0, -0.0]",
+            "-00",
+            "1e-0",
             "0e0",
             "1.0",
             "9007199254740992",
@@ -106,6 +107,13 @@ mod tests {
             jcs::sha256_from_slice(input).unwrap(),
             "sha256:4020141b34d827912500c2b67d60e0293a3f5ade1a73cef960658698585ac13b"
         );
+    }
+
+    #[test]
+    fn integer_negative_zero_is_not_a_decimal_or_part_of_a_string() {
+        let input = br#"{"-0":[-0," -0 ","\"-0",{"zero":-0}]}"#;
+        let expected = br#"{"-0":[0," -0 ","\"-0",{"zero":0}]}"#;
+        assert_eq!(canonical_json_from_slice(input).unwrap(), expected);
     }
 
     #[test]
@@ -174,6 +182,19 @@ mod gate_receipt_tests {
             "environment": {"operating_system": "macos"},
             "evidence_grade": "isolated_snapshot"
         })
+    }
+
+    #[test]
+    fn receipt_round_trip_preserves_ordinary_json_keys() {
+        let mut original = receipt();
+        original["environment"] = json!({"$serde_json::private::RawValue": "null"});
+        let bytes = serde_json::to_vec(&original).unwrap();
+        let decoded: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(decoded["environment"], original["environment"]);
+        assert_eq!(
+            gate_receipt_digest(&decoded).unwrap(),
+            gate_receipt_digest(&original).unwrap()
+        );
     }
 
     #[test]

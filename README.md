@@ -157,7 +157,7 @@ are rejected at any depth. Use `canonical_json`, `sha256` or `sha256_without`
 on already constructed JSON values only. These cannot recover discarded keys
 or distinguish a non-finite Rust float converted to null from intentional null.
 
-Select the hash contract explicitly. The `sha256:` prefix names the hash
+Select the encoder and hash contract explicitly. The `sha256:` prefix names the hash
 algorithm, not the encoding. Existing users of the old digest helpers must use
 `digest::v1` to reproduce their bytes. Gate receipt IDs and v1 execution
 contexts keep their original ordering and numeric domain. Continue to call
