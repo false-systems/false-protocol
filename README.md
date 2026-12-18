@@ -1,28 +1,112 @@
 # false-protocol
 
-`false-protocol` is the small wire contract connecting independently
-built False Systems products:
+**FALSE Protocol — Functional AI-native Semantic Events.**
 
-- A work-contract tool owns specifications, work, obligations, gates,
-  receipts, and closure.
-- A repository-facts tool owns current repository points and repository
-  capabilities.
-- A `worker.v1` producer owns its runs, actions, tool outcomes, transcripts,
-  and run evidence; the protocol does not choose that producer.
+`false-protocol` is the versioned runtime contract that lets independently
+built False Systems products compose. It holds the two halves of the FALSE
+Protocol — the raw **Occurrence** (an event: what happened, facts only) and the
+typed **SemanticFact** (a claim: subject → relation → object) — plus the wire
+contracts (`work.v1`, `worker.v1`) that carry them. One protocol, two stages:
+an event becomes a claim through enrichment, and the protocol is the vocabulary
+for both.
 
-Protocol `1.0` provides strict `Content-Length` framing, JSON-RPC envelopes,
-`work.v1`, `worker.v1`, typed references, canonical digests, and compatibility
-fixtures. It performs no storage, Git inspection, process execution, provider
-calls, or product behaviour.
+## The two halves
 
-The crate is released independently. Products consume the tag, never another
+### The Occurrence — the event
+
+A raw event with an id, timestamp, source, type, severity, outcome, and three
+blocks — `error` (facts), `reasoning` (empty at the producer), `history` — and
+an `EnrichmentState` machine:
+
+```
+Raw → EntityResolved → ContextEnriched → CausalityScored → FullyEnriched
+```
+
+The producer fills **facts** and leaves **reasoning** for downstream; the
+`validate()` method enforces that a `reasoning` block only appears once the
+occurrence is past causality. A generic `data` payload carries any domain, and
+`schema_id` / `schema_version` say how to validate it. `OccurrenceType` is a
+`domain.action` string whose category is derived by prefix (e.g.
+`sykli.check.finished` → `Work`), so new event types are categorized by naming
+convention, not by registration.
+
+### The SemanticFact — the claim
+
+A typed triple:
+
+```rust
+SemanticFact {
+    subject: EntityRef,     // Work, WorkerRun, GateReceipt, Evidence, …
+    relation: Relation,     // Implements, BoundTo, Requires, Executes, CausedBy, …
+    object: EntityRef,
+    source: FactSource,     // which product, which source entity, which sequence
+    evidence: Vec<EvidenceRef>,
+}
+```
+
+`EntityRef` is a typed, prefixed reference (`work_…`, `run_…`, `ev_…`); `Relation`
+is a finite set; `validate_fact` is the finite grammar of legal
+`(subject, relation, object)` shapes.
+
+## The law
+
+The protocol owns **shapes**, never decisions:
+
+- **A product names itself.** `Product::new("sykli")`. There is no list of
+  products in this crate, and no product-to-relation authority grammar here —
+  a product declares its own authority in its own repository.
+- **A producer states facts, never reasoning.** The `error` block is facts;
+  `reasoning` is downstream's, and the enrichment state is the line between
+  them. Resolving an occurrence's raw entity ids into typed `EntityRef`s is
+  enrichment's job, not the raw event's.
+- **`validate_fact` is the protocol's law** — what a fact *is*. What a product
+  *may assert* is the product's law, elsewhere.
+
+## The wire contracts
+
+- `work.v1` — `work.describe` / `current` / `observe` / `explain` / `close`: a
+  work-contract tool owns specifications, work, obligations, gates, receipts
+  and closure.
+- `worker.v1` — `worker.describe` / `prepare` / `finalize`: a worker producer
+  owns its runs, actions, tool outcomes, transcripts and run evidence; the
+  protocol does not choose that producer.
+
+Strict `Content-Length` framing, JSON-RPC envelopes, typed references,
+canonical digests, and compatibility fixtures round them out.
+
+## Boundaries
+
+This crate performs no storage, no Git inspection, no process execution, no
+provider calls, and no product behaviour. It has no daemon and no network. It
+is the vocabulary — everything else is a product's job.
+
+## What's in the crate
+
+| Module | What it holds |
+| --- | --- |
+| `occurrence` | the recovered Occurrence: `event`, `blocks`, `payloads`, `types` |
+| `semantic` | `EntityRef`, `Relation`, `SemanticFact`, `FactSource`, `Product`, `validate_fact` |
+| `work`, `worker` | the two wire contracts and their methods |
+| `envelope`, `framing` | JSON-RPC envelopes and `Content-Length` framing |
+| `id` | the typed, prefixed references (`WorkRef`, `EvidenceRef`, …) |
+| `digest`, `context`, `plugin`, `error` | canonical digests, execution context, plugin negotiation, errors |
+
+## Use
+
+The crate is released independently; products consume the tag, never another
 product's source tree:
 
 ```toml
-false-protocol = { version = "0.1.3", git = "https://github.com/false-systems/false-protocol.git", tag = "v0.1.3" }
+false-protocol = { version = "0.2.0", git = "https://github.com/false-systems/false-protocol.git", tag = "v0.2.0" }
 ```
 
 ```bash
 cargo build
 cargo test
 ```
+
+The `Occurrence` half was recovered from ahti's history (it lived as the
+`false-protocol` crate, extracted in ahti #11 and deleted in `8284612`) and
+re-typed against the `semantic` half. The crate was renamed from
+`false-agent-protocol` — the protocol is for the whole platform, not just
+agents.
