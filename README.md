@@ -105,6 +105,23 @@ This crate performs no storage, no Git inspection, no process execution, no
 provider calls, and no product behaviour. It has no daemon and no network. It
 is the vocabulary — everything else is a product's job.
 
+## Clean-lines
+
+The crate stays clean by law, and these are the lines nothing may cross:
+
+- **Four dependencies, no more.** `serde`, `serde_json`, `sha2`, `thiserror`.
+  No clock (`chrono`), no id generator (`ulid`), no async runtime, no HTTP
+  client. `id` and `timestamp` are producer-supplied strings (RFC 3339).
+- **No product or platform names.** No `ahti`, no tool names, no Conduit or its
+  specs. Test sources are role names (`producer`, `example`), and the category
+  map is plain domain vocabulary.
+- **No authority, no decisions.** `Product` is a transparent newtype and
+  `validate_fact` is the only grammar; a product declares which `Relation`s it
+  may assert in its own repository, never here.
+- **No re-exporting the world.** The public surface is the shapes, nothing more.
+  An internal helper that grows a public signature is a sign it wants to be a
+  product.
+
 ## What's in the crate
 
 | Module | What it holds |
