@@ -150,9 +150,13 @@ version ranges, including the minor versions. Projections have their own
 `protocol` marker, `"semantic-projection.v2"`, for namespaced claims and
 self-declared product names. This is the unreleased v2 format; there is no
 separate fixed-vocabulary v2. Prefixed work and worker IDs stay unchanged.
-This replaces the old numeric version object. Readers of the two projection
-formats reject each other's messages. Upgrade projection producers and readers
-together; the protocol no longer decides which product may assert a relation.
+The projection marker replaces the old numeric version object. Readers of the
+two formats reject each other's messages. Upgrade projection producers and
+readers together. Do the same for enriched occurrences that carry
+`fact_source.source_entity`: that optional reference now requires namespace,
+kind and local ID. Earlier unnamespaced references will not decode.
+
+The protocol no longer decides which product may assert a relation.
 Errors owned by this crate now report `false-protocol` as their authority.
 
 ### Canonical bytes and digest contracts
