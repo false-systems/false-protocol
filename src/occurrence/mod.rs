@@ -11,6 +11,7 @@ mod chain;
 mod error;
 mod event;
 mod payloads;
+mod store;
 mod time;
 mod types;
 
@@ -19,4 +20,5 @@ pub use chain::*;
 pub use error::ProtocolError;
 pub use event::*;
 pub use payloads::*;
+pub use store::*;
 pub use types::*;

@@ -1,6 +1,6 @@
 [package]
 name = "false-protocol"
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 license = "MIT"
 description = "FALSE Protocol — Functional AI-native Semantic Events: the versioned runtime contracts composing False Systems products"
