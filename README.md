@@ -1,38 +1,39 @@
-# false-protocol
+<img src="diagrams/red-dot.svg" height="9" alt=""> <sub>FALSE PROTOCOL · FUNCTIONAL AI-NATIVE SEMANTIC EVENTS</sub>
 
-**FALSE Protocol — Functional AI-native Semantic Events.**
+# Shapes,<br>never decisions.
 
-`false-protocol` is the versioned runtime contract that lets independently
-built False Systems products compose. It holds the two halves of the FALSE
-Protocol — the raw **Occurrence** (an event: what happened, facts only) and the
-typed **SemanticFact** (a claim: subject → relation → object) — plus the wire
-contracts (`work.v1`, `worker.v1`) that carry them. One protocol, two stages:
-an event becomes a claim through enrichment, and the protocol is the vocabulary
-for both.
+**Facts. Causation. Claims.**
 
-## The two halves
+The FALSE Protocol is the vocabulary for durable work: the **Occurrence** — an
+event, facts only — and the **SemanticFact** — a typed claim. A producer states
+what happened. Reasoning is downstream's. A product names itself and declares
+its own authority. The protocol owns the shapes; it never makes the decisions.
 
-### The Occurrence — the event
+<p align="center"><img src="diagrams/two-halves.svg" width="100%" alt="Two halves: the Occurrence, the orange circle, resolves through enrichment into a SemanticFact, a subject-relation-object claim."></p>
 
-A raw event with an id, timestamp, source, type, severity, outcome, and three
-blocks — `error` (facts), `reasoning` (empty at the producer), `history` — and
-an `EnrichmentState` machine:
+*Fig. 01 / One event, facts only. Enrichment turns it into a typed claim.*
+
+---
+
+<sub>01 / THE TWO HALVES</sub>
+
+## An event, then a claim.
+
+The protocol is two stages. An **Occurrence** is the raw event — an id, a
+timestamp, a source, a type, a severity, an outcome, and three blocks: `error`
+(facts), `reasoning` (empty at the producer), `history`. It carries an
+`EnrichmentState` machine:
 
 ```
 Raw → EntityResolved → ContextEnriched → CausalityScored → FullyEnriched
 ```
 
-The producer fills **facts** and leaves **reasoning** for downstream; the
-`validate()` method enforces that a `reasoning` block only appears once the
-occurrence is past causality. A generic `data` payload carries any domain, and
-`schema_id` / `schema_version` say how to validate it. `OccurrenceType` is a
-`domain.action` string whose category is derived by prefix (e.g.
-`kernel.oom` → `ResourceExhaustion`), so new event types are categorized by
-naming convention, not by registration.
+A generic `data` payload carries any domain, and `schema_id` / `schema_version`
+say how to validate it. `OccurrenceType` is a `domain.action` string whose
+category is derived by prefix — `kernel.oom` → `ResourceExhaustion` — so a new
+event type is categorized by naming, not by registration.
 
-### The SemanticFact — the claim
-
-A typed triple:
+A **SemanticFact** is the typed claim:
 
 ```rust
 SemanticFact {
@@ -45,49 +46,73 @@ SemanticFact {
 ```
 
 `EntityRef` is a typed, prefixed reference (`work_…`, `run_…`, `ev_…`); `Relation`
-is a finite set; `validate_fact` is the finite grammar of legal
-`(subject, relation, object)` shapes.
+is finite; `validate_fact` is the grammar of legal `(subject, relation, object)`
+shapes.
 
-## The law
+---
 
-The protocol owns **shapes**, never decisions:
+<sub>02 / THE LAW</sub>
+
+## Shapes, never decisions.
+
+Every product today ships its own event shape, and authority is whatever string
+fits. The protocol answers with one shape and one line a producer may not
+cross:
 
 - **A product names itself.** `Product::new("example")`. There is no list of
-  products in this crate, and no product-to-relation authority grammar here —
-  a product declares its own authority in its own repository.
+  products here, and no product-to-relation authority grammar — a product
+  declares its own authority, in its own repository.
 - **A producer states facts, never reasoning.** The `error` block is facts;
-  `reasoning` is downstream's, and the enrichment state is the line between
-  them. Resolving an occurrence's raw entity ids into typed `EntityRef`s is
-  enrichment's job, not the raw event's.
-- **`validate_fact` is the protocol's law** — what a fact *is*. What a product
-  *may assert* is the product's law, elsewhere.
+  `reasoning` is downstream's. The enrichment state is the line between them —
+  `validate()` refuses `reasoning` before causality.
+- **`validate_fact` is the law** — what a fact *is*. What a product *may assert*
+  is the product's law, elsewhere.
 
-## Stacking occurrences
+---
 
-One loop of work forms a stack, and the stack is rebuilt from two fields that
-are already on the occurrence:
+<sub>03 / STACKING</sub>
+
+## One loop, one stack.
+
+One loop of work forms a stack, rebuilt from two fields already on the
+occurrence:
 
 - **`causation_id`** — the single parent, the occurrence this one directly
   caused. Follow it back and you reach the root.
-- **`correlation_keys`** — the name of the stack. By convention the operation
-  id rides here, so every occurrence in one loop shares the same key.
+- **`correlation_keys`** — the name of the stack. By convention the operation id
+  rides here, so every occurrence in one loop shares the key.
+
+<p align="center"><img src="diagrams/chain.svg" width="100%" alt="A stack of three occurrences — work.started, check.finished, session.traced — each caused by the one before it."></p>
+
+*Fig. 02 / `Chain::stack(key, occurrences)` rebuilds the loop root-first. A cycle has no root, and stacks nothing.*
 
 `Chain::stack(key, occurrences)` collects the occurrences carrying a key and
 orders them root-first by causation; an occurrence whose causation names
 something outside the set is the root of what is known, and a cycle (no root)
 stacks nothing.
 
-## The Occurrence and `event.v1`
+---
 
-The `event.v1` log (in false-infra's observability plan) is the **log layer**:
-flat, bounded, privacy-trimmed, a finite catalog — for "is the stack healthy".
-The `Occurrence` is the **evidence layer**: identity, causation, provenance,
-enrichment — the thing that becomes a typed `SemanticFact`. The observability
-plan already drew the line: *"operational logs cannot substitute for signed
-evidence."* A transition that matters is emitted as an `Occurrence`, not just
-logged.
+<sub>04 / THE BOUNDARY</sub>
 
-## The wire contracts
+## Logs are not evidence.
+
+The `event.v1` operational log is the **log layer**: flat, bounded,
+privacy-trimmed, a finite catalog — for "is the stack healthy". The
+`Occurrence` is the **evidence layer**: identity, causation, provenance,
+enrichment — the thing that becomes a typed `SemanticFact`.
+
+<p align="center"><img src="diagrams/boundary.svg" width="100%" alt="Two layers: the log layer — event.v1, is the stack healthy — above the evidence layer — the Occurrence, what happened and what caused it — separated by the rule that operational logs cannot substitute for signed evidence."></p>
+
+*Fig. 03 / The observability plan already drew the line: operational logs cannot substitute for signed evidence.*
+
+A transition that matters is emitted as an `Occurrence`, not just logged.
+
+---
+
+<sub>05 / THE WIRE CONTRACTS</sub>
+
+## Two contracts carry them.
 
 - `work.v1` — `work.describe` / `current` / `observe` / `explain` / `close`: a
   work-contract tool owns specifications, work, obligations, gates, receipts
@@ -96,31 +121,31 @@ logged.
   owns its runs, actions, tool outcomes, transcripts and run evidence; the
   protocol does not choose that producer.
 
-Strict `Content-Length` framing, JSON-RPC envelopes, typed references,
-canonical digests, and compatibility fixtures round them out.
+Strict `Content-Length` framing, JSON-RPC envelopes, typed references, canonical
+digests, and compatibility fixtures round them out.
 
-## Boundaries
+---
+
+<sub>06 / BOUNDARIES + CLEAN-LINES</sub>
+
+## The vocabulary, nothing else.
 
 This crate performs no storage, no Git inspection, no process execution, no
-provider calls, and no product behaviour. It has no daemon and no network. It
-is the vocabulary — everything else is a product's job.
+provider calls, and no product behaviour. It has no daemon and no network. It is
+the vocabulary — everything else is a product's job.
 
-## Clean-lines
-
-The crate stays clean by law, and these are the lines nothing may cross:
+And it stays clean by law:
 
 - **Four dependencies, no more.** `serde`, `serde_json`, `sha2`, `thiserror`.
-  No clock (`chrono`), no id generator (`ulid`), no async runtime, no HTTP
-  client. `id` and `timestamp` are producer-supplied strings (RFC 3339).
-- **No product or platform names.** No `ahti`, no tool names, no Conduit or its
-  specs. Test sources are role names (`producer`, `example`), and the category
+  No clock, no id generator, no async runtime, no HTTP client. `id` and
+  `timestamp` are producer-supplied strings (RFC 3339).
+- **No product or platform names.** Test sources are role names; the category
   map is plain domain vocabulary.
-- **No authority, no decisions.** `Product` is a transparent newtype and
-  `validate_fact` is the only grammar; a product declares which `Relation`s it
-  may assert in its own repository, never here.
+- **No authority, no decisions.** `Product` is a transparent newtype;
+  `validate_fact` is the only grammar.
 - **No re-exporting the world.** The public surface is the shapes, nothing more.
-  An internal helper that grows a public signature is a sign it wants to be a
-  product.
+
+---
 
 ## What's in the crate
 
@@ -147,5 +172,5 @@ cargo build
 cargo test
 ```
 
-The `Occurrence` half was re-typed against the `semantic` half: an occurrence
-is the raw event (facts only), and enrichment resolves it into a typed fact.
+The `Occurrence` half was re-typed against the `semantic` half: an occurrence is
+the raw event (facts only), and enrichment resolves it into a typed fact.
