@@ -62,6 +62,21 @@ The protocol owns **shapes**, never decisions:
 - **`validate_fact` is the protocol's law** — what a fact *is*. What a product
   *may assert* is the product's law, elsewhere.
 
+## Stacking occurrences
+
+One loop of work forms a stack, and the stack is rebuilt from two fields that
+are already on the occurrence:
+
+- **`causation_id`** — the single parent, the occurrence this one directly
+  caused. Follow it back and you reach the root.
+- **`correlation_keys`** — the name of the stack. By convention the operation
+  id rides here, so every occurrence in one loop shares the same key.
+
+`Chain::stack(key, occurrences)` collects the occurrences carrying a key and
+orders them root-first by causation; an occurrence whose causation names
+something outside the set is the root of what is known, and a cycle (no root)
+stacks nothing.
+
 ## The Occurrence and `event.v1`
 
 The `event.v1` log (in false-infra's observability plan) is the **log layer**:
@@ -94,7 +109,7 @@ is the vocabulary — everything else is a product's job.
 
 | Module | What it holds |
 | --- | --- |
-| `occurrence` | the recovered Occurrence: `event`, `blocks`, `payloads`, `types` |
+| `occurrence` | the recovered Occurrence: `event`, `blocks`, `payloads`, `types`, `chain` |
 | `semantic` | `EntityRef`, `Relation`, `SemanticFact`, `FactSource`, `Product`, `validate_fact` |
 | `work`, `worker` | the two wire contracts and their methods |
 | `envelope`, `framing` | JSON-RPC envelopes and `Content-Length` framing |

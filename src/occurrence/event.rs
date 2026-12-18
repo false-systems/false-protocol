@@ -273,6 +273,14 @@ impl Occurrence {
         self
     }
 
+    /// Add a correlation key, naming the stack this occurrence belongs to.
+    /// By convention the operation id rides here, so every occurrence in one
+    /// loop shares the same key and the stack can be rebuilt.
+    pub fn with_correlation_key(mut self, key: impl Into<String>) -> Self {
+        self.correlation_keys.push(key.into());
+        self
+    }
+
     /// Bind the payload to its schema, so a consumer can validate `data`.
     pub fn with_schema(mut self, schema_id: impl Into<String>, schema_version: impl Into<String>) -> Self {
         self.schema_id = schema_id.into();

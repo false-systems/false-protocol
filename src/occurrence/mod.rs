@@ -7,12 +7,14 @@
 //! protocol owns shapes, never decisions; a product names itself and declares
 //! its own authority, elsewhere.
 mod blocks;
+mod chain;
 mod error;
 mod event;
 mod payloads;
 mod types;
 
 pub use blocks::*;
+pub use chain::*;
 pub use error::ProtocolError;
 pub use event::*;
 pub use payloads::*;
