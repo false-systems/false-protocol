@@ -4,7 +4,7 @@
 
 **Facts. Causation. Claims.**
 
-The FALSE Protocol is the vocabulary for durable work: the **Occurrence** — an
+The FALSE Protocol defines two shapes: the **Occurrence** — an
 event, facts only — and the **SemanticFact** — a typed claim. A producer states
 what happened. Reasoning is downstream's. A product names itself and declares
 its own authority. The protocol owns the shapes; it never makes the decisions.
@@ -35,21 +35,33 @@ event type is categorized by naming, not by registration. Both schema fields
 are required even when `data` is absent. An explicit JSON `null` payload stays
 distinct from absence across a round trip. A cluster is optional.
 
-A **SemanticFact** is the typed claim:
+A **SemanticFact** is an attributable claim. The subject, relation and object
+can belong to different dictionaries. For example:
 
-```rust
-SemanticFact {
-    subject: EntityRef,     // Work, WorkerRun, GateReceipt, Evidence, …
-    relation: Relation,     // Implements, BoundTo, Requires, Executes, CausedBy, …
-    object: EntityRef,
-    source: FactSource,     // which product, which source entity, which sequence
-    evidence: Vec<EvidenceRef>,
+```json
+{
+  "subject":  {"namespace":"sdlc.v1", "kind":"check", "id":"17"},
+  "relation": {"namespace":"sdlc.v1", "name":"verifies"},
+  "object":   {"namespace":"platform.v1", "kind":"work", "id":"17"},
+  "source":   {"product":"example", "event_sequence":9},
+  "evidence": [{"namespace":"audit.v1", "kind":"report", "id":"r:42"}]
 }
 ```
 
-`EntityRef` is a typed, prefixed reference (`work_…`, `run_…`, `ev_…`); `Relation`
-is finite; `validate_fact` is the grammar of legal `(subject, relation, object)`
-shapes.
+An `EntityRef` identifies an entity by **namespace, kind and local ID**. The
+two entities above are distinct despite sharing an ID. A `Relation` has a
+namespace and name. Namespaces, kinds and names are case-sensitive,
+dot-separated segments. Each segment begins with an ASCII letter or digit;
+later characters can also be `_` or `-`. IDs are opaque, nonempty strings
+without whitespace or control characters.
+
+Each claim names its source product and can cite a source entity, sequence
+and evidence references. Two claims can share a subject (a fork) or object
+(a join). For corrections, assign one source record per addressable claim.
+A dictionary can then link the replacement record to the exact earlier
+record even if several claims cite the same observation. Both claims and
+the original observation stay intact.
+See the [independent dictionary examples](tests/dictionaries.rs).
 
 ---
 
@@ -57,20 +69,19 @@ shapes.
 
 ## Shapes, never decisions.
 
-Every product today ships its own event shape, and authority is whatever string
-fits. The protocol answers with one shape and one line a producer may not
-cross:
-
-- **A product names itself.** `Product::new("example")?` accepts a nonblank,
-  single-line name. There is no list of
-  products here, and no product-to-relation authority grammar — a product
-  declares its own authority, in its own repository.
+- **Shape belongs to FALSE.** `validate_fact` checks both endpoints, the
+  predicate, provenance and each citation. `Product::new("example")?` requires
+  a nonblank, single-line name. New words need no registration here.
+- **Meaning belongs to the dictionary.** A domain can allow a check to verify
+  work and reject the reverse. Both directions have a valid shape. An
+  unknown namespace can be preserved without accepting its meaning.
+- **Authority belongs to the product.** A name alone grants no permission.
+  Products decide who may assert each relationship in scope and whether
+  the evidence is sufficient.
 - **A producer states facts, never reasoning.** Builders and decoders reject
   `fact_source` on raw events. Typed provenance starts at `EntityResolved`.
   Reasoning, possible causes, impact and suggested fixes require at least
   `CausalityScored`. A reported error cause is distinct from a hypothesis.
-- **`validate_fact` is the law** — what a fact *is*. What a product *may assert*
-  is the product's law, elsewhere.
 
 ---
 
@@ -111,11 +122,9 @@ enrichment — the thing that becomes a typed `SemanticFact`.
 *Fig. 03 / The observability plan already drew the line: operational logs cannot substitute for signed evidence.*
 
 A transition that matters is emitted as an `Occurrence`, not just logged.
-An occurrence is not itself a signed statement. For statement transport the
-producer places the occurrence object in the statement's `payload`, under a
-schema for that envelope. The occurrence's own schema describes its `data`.
-The producer validates that domain data against the destination's canonical
-JSON rules before signing. Scores use integer `confidence_bps` from 0 to
+An occurrence is not itself a signed statement. A product can emit events
+locally or express claims about existing signed records. This crate does not
+define a new admission path. Scores use integer `confidence_bps` from 0 to
 10,000 (87% is 8700), including on cause references and pattern matches.
 Signing, admission and storage remain outside this crate.
 
@@ -138,10 +147,16 @@ digests, and compatibility fixtures round them out.
 Neither contract transports occurrences or semantic projections implicitly.
 The work and worker protocols remain at 1.0; negotiation requires overlapping
 version ranges, including the minor versions. Projections have their own
-`protocol` marker, `"semantic-projection.v2"`, for self-declared product names.
-This replaces the old numeric version object. Readers of the two projection
-formats reject each other's messages. Upgrade projection producers and readers
-together; the protocol no longer decides which product may assert a relation.
+`protocol` marker, `"semantic-projection.v2"`, for namespaced claims and
+self-declared product names. This is the unreleased v2 format; there is no
+separate fixed-vocabulary v2. Prefixed work and worker IDs stay unchanged.
+The projection marker replaces the old numeric version object. Readers of the
+two formats reject each other's messages. Upgrade projection producers and
+readers together. Do the same for enriched occurrences that carry
+`fact_source.source_entity`: that optional reference now requires namespace,
+kind and local ID. Earlier unnamespaced references will not decode.
+
+The protocol no longer decides which product may assert a relation.
 Errors owned by this crate now report `false-protocol` as their authority.
 
 ### Canonical bytes and digest contracts
@@ -167,11 +182,11 @@ contexts keep their original ordering and numeric domain. Continue to call
 
 <sub>06 / BOUNDARIES + CLEAN-LINES</sub>
 
-## The vocabulary, nothing else.
+## The shared grammar.
 
 This crate performs no storage, no Git inspection, no process execution, no
 provider calls, and no product behaviour. It has no daemon and no network. It is
-the vocabulary — everything else is a product's job.
+the grammar — domain dictionaries live with their products.
 
 And it stays clean by law:
 

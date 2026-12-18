@@ -369,10 +369,15 @@ impl Occurrence {
                 "schema_version is required".into(),
             ));
         }
-        if self.fact_source.is_some() && self.enrichment_state == EnrichmentState::Raw {
-            return Err(ProtocolError::InvalidOccurrence(
-                "fact_source requires entity resolution".into(),
-            ));
+        if let Some(source) = &self.fact_source {
+            if self.enrichment_state == EnrichmentState::Raw {
+                return Err(ProtocolError::InvalidOccurrence(
+                    "fact_source requires entity resolution".into(),
+                ));
+            }
+            source
+                .validate()
+                .map_err(|error| ProtocolError::InvalidOccurrence(error.to_string()))?;
         }
         let error_analysis = self.error.as_ref().is_some_and(|error| {
             error.why_it_matters.is_some()
@@ -910,6 +915,19 @@ mod tests {
         let mut enriched = occ;
         enriched.enrichment_state = EnrichmentState::FullyEnriched;
         assert!(enriched.build().is_ok());
+    }
+
+    #[test]
+    fn entity_resolution_rechecks_the_provenance_reference() {
+        let mut entity = crate::EntityRef::new("example", "record", "01").unwrap();
+        entity.namespace.clear();
+        let mut event = raw_event().with_fact_source(FactSource {
+            product: Product::new("example").unwrap(),
+            source_entity: Some(entity),
+            event_sequence: None,
+        });
+        event.enrichment_state = EnrichmentState::EntityResolved;
+        assert!(event.build().is_err());
     }
 
     #[test]
