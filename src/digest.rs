@@ -160,6 +160,31 @@ mod gate_receipt_tests {
     }
 
     #[test]
+    fn gate_receipt_v1_golden_ids() {
+        // The second vector distinguishes the original byte order and number
+        // domain from the integer-only UTF-16 profile.
+        let mut extended = receipt();
+        extended["environment"] = json!({
+            "\u{10000}": [null, 1.5],
+            "\u{e000}": 9_007_199_254_740_992_u64,
+        });
+        for (value, hash) in [
+            (
+                receipt(),
+                "bc3908c9e4aa6bfff40b4c0900d35ab67d6715806e4202687b52eccdcfcb16ae",
+            ),
+            (
+                extended,
+                "3eba20ffbda6773d56cabc43ea6d78dee6494bcfa62fb60844654593a051ad93",
+            ),
+        ] {
+            let digest = gate_receipt_digest(&value).unwrap();
+            assert_eq!(digest, format!("sha256:{hash}"));
+            assert_eq!(gate_receipt_id(&digest), format!("gatercpt_{hash}"));
+        }
+    }
+
+    #[test]
     fn a_field_outside_the_content_list_does_not_change_the_digest() {
         // The incident this exists to prevent: a producer attached a
         // verifier's envelope, and every consumer recomputing by exclusion
