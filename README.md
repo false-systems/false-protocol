@@ -62,6 +62,16 @@ The protocol owns **shapes**, never decisions:
 - **`validate_fact` is the protocol's law** — what a fact *is*. What a product
   *may assert* is the product's law, elsewhere.
 
+## The Occurrence and `event.v1`
+
+The `event.v1` log (in false-infra's observability plan) is the **log layer**:
+flat, bounded, privacy-trimmed, a finite catalog — for "is the stack healthy".
+The `Occurrence` is the **evidence layer**: identity, causation, provenance,
+enrichment — the thing that becomes a typed `SemanticFact`. The observability
+plan already drew the line: *"operational logs cannot substitute for signed
+evidence."* A transition that matters is emitted as an `Occurrence`, not just
+logged.
+
 ## The wire contracts
 
 - `work.v1` — `work.describe` / `current` / `observe` / `explain` / `close`: a
