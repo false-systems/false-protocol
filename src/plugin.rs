@@ -39,7 +39,7 @@ macro_rules! string_id {
                         ErrorCode::InvalidRequest,
                         concat!("invalid ", stringify!($name)),
                         false,
-                        "false-agent-protocol",
+                        "false-protocol",
                     ));
                 }
                 Ok(Self(value))
@@ -79,7 +79,7 @@ impl RequestId {
                 ErrorCode::InvalidRequest,
                 "request ID must be nonzero",
                 false,
-                "false-agent-protocol",
+                "false-protocol",
             )
         })
     }
@@ -204,7 +204,7 @@ impl ProtocolRange {
                 ErrorCode::ProtocolIncompatible,
                 "no compatible protocol major version",
                 false,
-                "false-agent-protocol",
+                "false-protocol",
             ));
         }
         Ok(ProtocolVersion {

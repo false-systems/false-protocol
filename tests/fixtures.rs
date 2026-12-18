@@ -1,4 +1,4 @@
-use false_agent_protocol::{
+use false_protocol::{
     context::ExecutionContextEnvelope, plugin::InitializeParams, worker::LaunchPlan,
     INITIALIZE_FIXTURE, LAUNCH_PLAN_FIXTURE, UNBOUND_CONTEXT_FIXTURE,
 };
@@ -11,7 +11,7 @@ fn runtime_fixtures_are_compatible() {
     let context: ExecutionContextEnvelope = serde_json::from_str(UNBOUND_CONTEXT_FIXTURE).unwrap();
     assert_eq!(
         context.context_digest,
-        false_agent_protocol::digest::sha256_without(&context, "context_digest").unwrap()
+        false_protocol::digest::sha256_without(&context, "context_digest").unwrap()
     );
     context.validate().unwrap();
     assert!(context.work.is_none());

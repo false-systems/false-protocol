@@ -1,6 +1,6 @@
-# false-agent-protocol
+# false-protocol
 
-`false-agent-protocol` is the small wire contract connecting independently
+`false-protocol` is the small wire contract connecting independently
 built False Systems products:
 
 - A work-contract tool owns specifications, work, obligations, gates,
@@ -19,7 +19,7 @@ The crate is released independently. Products consume the tag, never another
 product's source tree:
 
 ```toml
-false-agent-protocol = { version = "0.1.3", git = "https://github.com/false-systems/false-agent-protocol.git", tag = "v0.1.3" }
+false-protocol = { version = "0.1.3", git = "https://github.com/false-systems/false-protocol.git", tag = "v0.1.3" }
 ```
 
 ```bash

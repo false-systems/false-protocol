@@ -55,7 +55,7 @@ impl ProtocolError {
             ErrorCode::InternalError,
             message,
             false,
-            "false-agent-protocol",
+            "false-protocol",
         )
     }
 }

@@ -87,7 +87,7 @@ fn io_error(error: io::Error) -> ProtocolError {
 }
 
 fn frame_error(code: ErrorCode, message: impl Into<String>) -> ProtocolError {
-    ProtocolError::new(code, message, false, "false-agent-protocol")
+    ProtocolError::new(code, message, false, "false-protocol")
 }
 
 #[cfg(test)]

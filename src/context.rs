@@ -45,7 +45,7 @@ impl ExecutionContextEnvelope {
                 ErrorCode::ProtocolIncompatible,
                 error.to_string(),
                 false,
-                "false-agent-protocol",
+                "false-protocol",
             )
         })?;
         if let Some(work) = &self.work {

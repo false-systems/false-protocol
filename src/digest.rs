@@ -26,7 +26,7 @@ pub fn sha256_without(value: &impl Serialize, field: &str) -> Result<String, Pro
             ErrorCode::InvalidRequest,
             "digest target must be a JSON object",
             false,
-            "false-agent-protocol",
+            "false-protocol",
         )
     })?;
     object.remove(field);
@@ -78,7 +78,7 @@ pub fn gate_receipt_digest(receipt: &Value) -> Result<String, ProtocolError> {
             ErrorCode::InvalidRequest,
             "gate receipt must be a JSON object",
             false,
-            "false-agent-protocol",
+            "false-protocol",
         )
     })?;
     let mut content = Map::new();
@@ -88,7 +88,7 @@ pub fn gate_receipt_digest(receipt: &Value) -> Result<String, ProtocolError> {
                 ErrorCode::InvalidRequest,
                 format!("gate receipt is missing the `{field}` field its digest covers"),
                 false,
-                "false-agent-protocol",
+                "false-protocol",
             )
         })?;
         content.insert((*field).to_string(), value.clone());
