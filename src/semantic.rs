@@ -124,6 +124,14 @@ pub enum Product {
     Worker,
     Kisko,
     Sauma,
+    Sykli,
+    Ohjaa,
+    Vessa,
+    Habitat,
+    Client,
+    Backend,
+    Ahti,
+    Tapio,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -185,7 +193,7 @@ pub fn validate_fact(fact: &SemanticFact) -> Result<(), SemanticError> {
 }
 
 fn validate_fact_source(fact: &SemanticFact) -> Result<(), SemanticError> {
-    use Product::{Kisko, Sauma, Teko, Toimija, Worker};
+    use Product::*;
     use Relation::*;
     let allowed = match fact.source.product {
         Teko => matches!(
@@ -208,6 +216,22 @@ fn validate_fact_source(fact: &SemanticFact) -> Result<(), SemanticError> {
                 | SealedBy
         ),
         Sauma => fact.relation == SealedBy,
+        // The SDLC tools and the platform. Proposed grammar; the owner ratifies.
+        Sykli => matches!(
+            fact.relation,
+            Verifies | Supports | Requires | Invalidates | SealedBy
+        ),
+        Ohjaa => matches!(fact.relation, Supports | Invalidates),
+        Vessa => matches!(fact.relation, CausedBy | Supports),
+        Habitat => matches!(
+            fact.relation,
+            Executes | BoundTo | ContainsAction | CausedBy | SealedBy
+        ),
+        Client => fact.relation == BoundTo,
+        Backend => fact.relation == Supports,
+        Tapio => matches!(fact.relation, CausedBy | Supports),
+        // Ahti stores truth claims; it authors none.
+        Ahti => false,
     };
     if allowed {
         Ok(())

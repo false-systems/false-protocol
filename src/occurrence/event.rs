@@ -6,6 +6,7 @@ use ulid::Ulid;
 use super::blocks::*;
 use super::error::ProtocolError;
 use super::types::*;
+use crate::semantic::FactSource;
 
 // === OccurrenceType ===
 
@@ -144,6 +145,11 @@ pub struct Occurrence {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub received_at: Option<DateTime<Utc>>,
     pub source: String,
+    /// Typed provenance (which product, which source entity, which sequence),
+    /// filled by enrichment, never by the raw producer. The raw producer's
+    /// name stays in `source`; this is the fact half's version of it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fact_source: Option<FactSource>,
 
     #[serde(rename = "type")]
     pub occurrence_type: OccurrenceType,
@@ -211,6 +217,7 @@ impl Occurrence {
             timestamp: Utc::now(),
             received_at: None,
             source: source.into(),
+            fact_source: None,
             occurrence_type: OccurrenceType::new(occurrence_type),
             severity: Severity::Info,
             outcome: None,
@@ -314,6 +321,12 @@ impl Occurrence {
         self
     }
 
+    /// Bind the typed provenance, as enrichment resolves it.
+    pub fn with_fact_source(mut self, fact_source: FactSource) -> Self {
+        self.fact_source = Some(fact_source);
+        self
+    }
+
     /// Validate all invariants and return the Occurrence.
     pub fn build(self) -> Result<Self, ProtocolError> {
         self.validate()?;
@@ -412,6 +425,7 @@ impl Occurrence {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::semantic::Product;
 
     // --- OccurrenceType ---
 
@@ -826,6 +840,24 @@ mod tests {
             OccurrenceType::new("toimija.work.started").category(),
             Some(OccurrenceCategory::Work)
         );
+    }
+
+    #[test]
+    fn occurrence_with_fact_source_roundtrip() {
+        let occ = Occurrence::new("sykli", OccurrenceType::SYKLI_CHECK_FINISHED)
+            .with_schema("dev.falsesystems.check", "1")
+            .with_fact_source(FactSource {
+                product: Product::Sykli,
+                source_entity: None,
+                event_sequence: Some(7),
+            })
+            .build()
+            .unwrap();
+        let json = serde_json::to_string(&occ).unwrap();
+        let back: Occurrence = serde_json::from_str(&json).unwrap();
+        let fs = back.fact_source.unwrap();
+        assert_eq!(fs.product, Product::Sykli);
+        assert_eq!(fs.event_sequence, Some(7));
     }
 
     #[test]
