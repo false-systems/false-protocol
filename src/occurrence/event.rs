@@ -1,7 +1,5 @@
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use ulid::Ulid;
 
 use super::blocks::*;
 use super::error::ProtocolError;
@@ -63,16 +61,8 @@ const CATEGORY_PREFIXES: &[(&str, OccurrenceCategory)] = &[
     ("hpa.", OccurrenceCategory::Scaling),
     ("security.", OccurrenceCategory::Security),
     ("policy.", OccurrenceCategory::Security),
-    ("ahti.", OccurrenceCategory::SelfObservability),
-    ("sykli.check", OccurrenceCategory::Work),
-    ("sykli.review", OccurrenceCategory::Verification),
-    ("sykli.land", OccurrenceCategory::Work),
-    ("sykli.", OccurrenceCategory::Verification),
-    ("ohjaa.", OccurrenceCategory::Knowledge),
-    ("vessa.", OccurrenceCategory::Trace),
-    ("toimija.", OccurrenceCategory::Work),
-    ("work.", OccurrenceCategory::Work),
-    ("knowledge.", OccurrenceCategory::Knowledge),
+    // Work, Knowledge, Verification, Trace and SelfObservability have no fixed
+    // prefix here: a product maps its own types to them, in its own repository.
 ];
 
 impl OccurrenceType {
@@ -109,25 +99,6 @@ impl OccurrenceType {
     pub const NODE_NOT_READY: &'static str = "node.not_ready";
     pub const CONFIG_CHANGED: &'static str = "config.changed";
     pub const SCHEDULING_FAILED: &'static str = "scheduling.failed";
-
-    // Self-observability occurrence types
-    pub const AHTI_INGEST_BACKPRESSURE: &'static str = "ahti.ingest.backpressure";
-    pub const AHTI_ENRICHMENT_DEGRADED: &'static str = "ahti.enrichment.degraded";
-    pub const AHTI_COMPACTION_STARTED: &'static str = "ahti.compaction.started";
-    pub const AHTI_COMPACTION_COMPLETED: &'static str = "ahti.compaction.completed";
-    pub const AHTI_EVICTION_COMPLETED: &'static str = "ahti.eviction.completed";
-    pub const AHTI_LEARNING_PATTERN_DISCOVERED: &'static str = "ahti.learning.pattern_discovered";
-    pub const AHTI_LEARNING_PHASE_TRANSITION: &'static str = "ahti.learning.phase_transition";
-    pub const AHTI_QUERY_LATENCY_SPIKE: &'static str = "ahti.query.latency_spike";
-    pub const AHTI_STORAGE_DISK_PRESSURE: &'static str = "ahti.storage.disk_pressure";
-    pub const AHTI_CHECKPOINT_COMPLETED: &'static str = "ahti.checkpoint.completed";
-    pub const SYKLI_CHECK_FINISHED: &'static str = "sykli.check.finished";
-    pub const SYKLI_REVIEW_VERDICT: &'static str = "sykli.review.verdict";
-    pub const SYKLI_LAND_MERGED: &'static str = "sykli.land.merged";
-    pub const OHJAA_KNOWLEDGE_PROPOSED: &'static str = "ohjaa.knowledge.proposed";
-    pub const OHJAA_KNOWLEDGE_ACCEPTED: &'static str = "ohjaa.knowledge.accepted";
-    pub const VESSA_SESSION_TRACED: &'static str = "vessa.session.traced";
-    pub const TOIMIJA_WORK_STARTED: &'static str = "toimija.work.started";
 }
 
 // === Occurrence ===
@@ -137,13 +108,13 @@ impl OccurrenceType {
 /// Required fields: id, timestamp, source, occurrence_type, cluster.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Occurrence {
-    pub id: Ulid,
-    /// Producer-supplied event time. Advisory; causal ordering uses
+    pub id: String,
+    /// Producer-supplied event time (RFC 3339). Advisory; causal ordering uses
     /// `received_at` when present.
-    pub timestamp: DateTime<Utc>,
-    /// Ingest moment set by Ahti at WAL append. Authoritative for causal ordering.
+    pub timestamp: String,
+    /// Ingest moment set by the store at append. Authoritative for causal ordering.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub received_at: Option<DateTime<Utc>>,
+    pub received_at: Option<String>,
     pub source: String,
     /// Typed provenance (which product, which source entity, which sequence),
     /// filled by enrichment, never by the raw producer. The raw producer's
@@ -198,8 +169,7 @@ pub struct Occurrence {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub data: Option<serde_json::Value>,
     /// The schema this payload satisfies, so a consumer can validate `data`
-    /// without sharing the producer's domain logic (Ahti's `schema_id` /
-    /// `schema_version`).
+    /// without sharing the producer's domain logic.
     #[serde(default)]
     pub schema_id: String,
     #[serde(default)]
@@ -209,12 +179,12 @@ pub struct Occurrence {
 // === Builder ===
 
 impl Occurrence {
-    /// Create a new Occurrence with required fields.
-    /// Generates ULID, sets timestamp to now, defaults severity to Info.
+    /// Create an Occurrence. The producer must then supply the id and the
+    /// timestamp; severity defaults to Info.
     pub fn new(source: impl Into<String>, occurrence_type: impl Into<String>) -> Self {
         Self {
-            id: Ulid::new(),
-            timestamp: Utc::now(),
+            id: String::new(),
+            timestamp: String::new(),
             received_at: None,
             source: source.into(),
             fact_source: None,
@@ -241,21 +211,16 @@ impl Occurrence {
         }
     }
 
-    /// Create a new Occurrence with an explicit timestamp (for deterministic testing).
-    /// Uses `new_id_at` so the ULID embeds the given timestamp.
-    /// Pre-epoch timestamps are clamped to epoch for ULID generation.
-    pub fn new_at(
-        source: impl Into<String>,
-        occurrence_type: impl Into<String>,
-        timestamp: DateTime<Utc>,
-    ) -> Self {
-        let millis = timestamp.timestamp_millis().max(0) as u64;
-        let sys_time = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(millis);
-        Self {
-            id: super::new_id_at(sys_time),
-            timestamp,
-            ..Self::new(source, occurrence_type)
-        }
+    /// Name the occurrence (the producer's own unique id).
+    pub fn with_id(mut self, id: impl Into<String>) -> Self {
+        self.id = id.into();
+        self
+    }
+
+    /// Set the event time, RFC 3339.
+    pub fn with_timestamp(mut self, timestamp: impl Into<String>) -> Self {
+        self.timestamp = timestamp.into();
+        self
     }
 
     pub fn severity(mut self, s: Severity) -> Self {
@@ -279,8 +244,8 @@ impl Occurrence {
         self
     }
     /// Mark this occurrence as observed at `received_at`.
-    pub fn with_received_at(mut self, received_at: DateTime<Utc>) -> Self {
-        self.received_at = Some(received_at);
+    pub fn with_received_at(mut self, received_at: impl Into<String>) -> Self {
+        self.received_at = Some(received_at.into());
         self
     }
     pub fn with_error(mut self, e: OccurrenceError) -> Self {
@@ -338,6 +303,14 @@ impl Occurrence {
 
 impl Occurrence {
     pub fn validate(&self) -> Result<(), ProtocolError> {
+        if self.id.trim().is_empty() {
+            return Err(ProtocolError::InvalidOccurrence("id is required".into()));
+        }
+        if self.timestamp.trim().is_empty() {
+            return Err(ProtocolError::InvalidOccurrence(
+                "timestamp is required".into(),
+            ));
+        }
         if self.source.trim().is_empty() {
             return Err(ProtocolError::InvalidOccurrence(
                 "source is required".into(),
@@ -426,6 +399,9 @@ impl Occurrence {
 mod tests {
     use super::*;
     use crate::semantic::Product;
+
+    const TEST_ID: &str = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+    const TEST_TIME: &str = "2024-01-01T00:00:00Z";
 
     // --- OccurrenceType ---
 
@@ -572,22 +548,6 @@ mod tests {
     }
 
     #[test]
-    fn category_self_observability() {
-        assert_eq!(
-            OccurrenceType::new("ahti.ingest.backpressure").category(),
-            Some(OccurrenceCategory::SelfObservability)
-        );
-        assert_eq!(
-            OccurrenceType::new("ahti.compaction.completed").category(),
-            Some(OccurrenceCategory::SelfObservability)
-        );
-        assert_eq!(
-            OccurrenceType::new("ahti.checkpoint.completed").category(),
-            Some(OccurrenceCategory::SelfObservability)
-        );
-    }
-
-    #[test]
     fn category_unknown_returns_none() {
         assert_eq!(OccurrenceType::new("database.deadlock").category(), None);
         assert_eq!(OccurrenceType::new("custom.event").category(), None);
@@ -606,14 +566,14 @@ mod tests {
 
     #[test]
     fn builder_happy_path() {
-        let occ = Occurrence::new("polku", OccurrenceType::KERNEL_OOM_KILL)
+        let occ = Occurrence::new("producer", OccurrenceType::KERNEL_OOM_KILL)
             .severity(Severity::Critical)
             .in_cluster("prod-us-east")
             .in_namespace("default")
-            .with_schema("test", "1").build();
+            .with_id(TEST_ID).with_timestamp(TEST_TIME).with_schema("test", "1").build();
         assert!(occ.is_ok());
         let occ = occ.unwrap();
-        assert_eq!(occ.source, "polku");
+        assert_eq!(occ.source, "producer");
         assert_eq!(occ.occurrence_type.as_str(), "kernel.oom_kill");
         assert_eq!(occ.severity, Severity::Critical);
         assert_eq!(occ.cluster, "prod-us-east");
@@ -624,11 +584,11 @@ mod tests {
 
     #[test]
     fn with_received_at_sets_ingest_time() {
-        let received_at = Utc::now();
-        let occ = Occurrence::new("polku", OccurrenceType::KERNEL_OOM_KILL)
+        let received_at = "2024-01-02T00:00:00Z";
+        let occ = Occurrence::new("producer", OccurrenceType::KERNEL_OOM_KILL)
             .in_cluster("prod")
             .with_received_at(received_at);
-        assert_eq!(occ.received_at, Some(received_at));
+        assert_eq!(occ.received_at, Some(received_at.to_string()));
     }
 
     #[test]
@@ -636,7 +596,7 @@ mod tests {
         let json = r#"{
             "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
             "timestamp": "2024-01-01T00:00:00Z",
-            "source": "tapio",
+            "source": "producer",
             "type": "kernel.oom_kill",
             "severity": "critical",
             "cluster": "prod"
@@ -649,7 +609,7 @@ mod tests {
     fn builder_empty_source_fails() {
         let result = Occurrence::new("", OccurrenceType::POD_RESTART)
             .in_cluster("prod")
-            .with_schema("test", "1").build();
+            .with_id(TEST_ID).with_timestamp(TEST_TIME).with_schema("test", "1").build();
         assert!(result.is_err());
         assert!(result
             .unwrap_err()
@@ -661,13 +621,13 @@ mod tests {
     fn builder_whitespace_source_fails() {
         let result = Occurrence::new("  ", OccurrenceType::POD_RESTART)
             .in_cluster("prod")
-            .with_schema("test", "1").build();
+            .with_id(TEST_ID).with_timestamp(TEST_TIME).with_schema("test", "1").build();
         assert!(result.is_err());
     }
 
     #[test]
     fn builder_empty_type_fails() {
-        let result = Occurrence::new("polku", "").in_cluster("prod").with_schema("test", "1").build();
+        let result = Occurrence::new("producer", "").in_cluster("prod").with_id(TEST_ID).with_timestamp(TEST_TIME).with_schema("test", "1").build();
         assert!(result.is_err());
         assert!(result.unwrap_err().to_string().contains("type is required"));
     }
@@ -675,16 +635,17 @@ mod tests {
     #[test]
     fn builder_without_cluster_succeeds() {
         // cluster is now optional: a work occurrence on a laptop has no cluster.
-        let occ = Occurrence::new("sykli", OccurrenceType::SYKLI_CHECK_FINISHED)
-            .with_schema("test", "1")
-            .build()
+        let occ = Occurrence::new("producer", OccurrenceType::POD_RESTART)
+            .with_id(TEST_ID).with_timestamp(TEST_TIME).with_schema("test", "1").build()
             .unwrap();
         assert_eq!(occ.cluster, "");
     }
 
     #[test]
     fn builder_empty_schema_fails() {
-        let result = Occurrence::new("polku", OccurrenceType::POD_RESTART).in_cluster("prod").build();
+        let result = Occurrence::new("producer", OccurrenceType::POD_RESTART)
+            .in_cluster("prod")
+            .with_id(TEST_ID).with_timestamp(TEST_TIME).build();
         assert!(result.is_err());
         assert!(result
             .unwrap_err()
@@ -694,20 +655,20 @@ mod tests {
 
     #[test]
     fn builder_with_outcome() {
-        let occ = Occurrence::new("polku", OccurrenceType::POD_RESTART)
+        let occ = Occurrence::new("producer", OccurrenceType::POD_RESTART)
             .in_cluster("prod")
             .outcome(Outcome::Failure)
-            .with_schema("test", "1").build()
+            .with_id(TEST_ID).with_timestamp(TEST_TIME).with_schema("test", "1").build()
             .unwrap();
         assert_eq!(occ.outcome, Some(Outcome::Failure));
     }
 
     #[test]
     fn builder_with_entities() {
-        let occ = Occurrence::new("polku", OccurrenceType::POD_RESTART)
+        let occ = Occurrence::new("producer", OccurrenceType::POD_RESTART)
             .in_cluster("prod")
             .with_entities(vec!["pod-1".into(), "node-1".into()])
-            .with_schema("test", "1").build()
+            .with_id(TEST_ID).with_timestamp(TEST_TIME).with_schema("test", "1").build()
             .unwrap();
         assert_eq!(occ.entity_ids.len(), 2);
     }
@@ -721,33 +682,18 @@ mod tests {
                 "span-456".into(),
                 Some("span-000".into()),
             )
-            .with_schema("test", "1").build()
+            .with_id(TEST_ID).with_timestamp(TEST_TIME).with_schema("test", "1").build()
             .unwrap();
         assert_eq!(occ.trace_id, Some("trace-123".to_string()));
         assert_eq!(occ.span_id, Some("span-456".to_string()));
         assert_eq!(occ.parent_span_id, Some("span-000".to_string()));
     }
 
-    // --- Occurrence::new_at ---
-
-    #[test]
-    fn new_at_uses_provided_timestamp() {
-        use chrono::TimeZone;
-        let ts = Utc.with_ymd_and_hms(2025, 6, 15, 12, 0, 0).unwrap();
-        let occ = Occurrence::new_at("tapio", "kernel.oom_kill", ts)
-            .in_cluster("prod")
-            .with_schema("test", "1").build()
-            .unwrap();
-        assert_eq!(occ.timestamp, ts);
-        // ULID should embed the same millisecond timestamp
-        assert_eq!(occ.id.timestamp_ms(), ts.timestamp_millis() as u64);
-    }
-
     // --- FALSE Protocol Blocks ---
 
     #[test]
     fn occurrence_with_error_block() {
-        let occ = Occurrence::new("polku", OccurrenceType::KERNEL_OOM_KILL)
+        let occ = Occurrence::new("producer", OccurrenceType::KERNEL_OOM_KILL)
             .in_cluster("prod")
             .with_error(OccurrenceError {
                 code: "OOM_KILL".into(),
@@ -756,7 +702,7 @@ mod tests {
                 possible_causes: vec!["Memory leak".into(), "Undersized limits".into()],
                 ..Default::default()
             })
-            .with_schema("test", "1").build()
+            .with_id(TEST_ID).with_timestamp(TEST_TIME).with_schema("test", "1").build()
             .unwrap();
         let err = occ.error.unwrap();
         assert_eq!(err.code, "OOM_KILL");
@@ -765,8 +711,9 @@ mod tests {
 
     #[test]
     fn occurrence_with_reasoning_block() {
-        let mut occ = Occurrence::new("ahti", "service.disruption")
+        let mut occ = Occurrence::new("producer", "service.disruption")
             .in_cluster("prod")
+            .with_id(TEST_ID).with_timestamp(TEST_TIME)
             .with_reasoning(OccurrenceReasoning {
                 summary: "OOM kill caused pod restart".into(),
                 explanation: Some("Memory pressure triggered kernel OOM killer".into()),
@@ -798,8 +745,9 @@ mod tests {
     #[test]
     fn reasoning_requires_enrichment_past_causality() {
         // The facts-only law: a Raw occurrence may carry facts, never reasoning.
-        let occ = Occurrence::new("ahti", "service.disruption")
+        let occ = Occurrence::new("producer", "service.disruption")
             .in_cluster("prod")
+            .with_id(TEST_ID).with_timestamp(TEST_TIME)
             .with_schema("test", "1")
             .with_reasoning(OccurrenceReasoning {
                 summary: "OOM kill caused pod restart".into(),
@@ -819,35 +767,11 @@ mod tests {
     }
 
     #[test]
-    fn category_work_domains() {
-        assert_eq!(
-            OccurrenceType::new("sykli.check.finished").category(),
-            Some(OccurrenceCategory::Work)
-        );
-        assert_eq!(
-            OccurrenceType::new("ohjaa.knowledge.proposed").category(),
-            Some(OccurrenceCategory::Knowledge)
-        );
-        assert_eq!(
-            OccurrenceType::new("vessa.session.traced").category(),
-            Some(OccurrenceCategory::Trace)
-        );
-        assert_eq!(
-            OccurrenceType::new("sykli.review.verdict").category(),
-            Some(OccurrenceCategory::Verification)
-        );
-        assert_eq!(
-            OccurrenceType::new("toimija.work.started").category(),
-            Some(OccurrenceCategory::Work)
-        );
-    }
-
-    #[test]
     fn occurrence_with_fact_source_roundtrip() {
-        let occ = Occurrence::new("sykli", OccurrenceType::SYKLI_CHECK_FINISHED)
-            .with_schema("dev.falsesystems.check", "1")
+        let occ = Occurrence::new("producer", OccurrenceType::POD_RESTART)
+            .with_id(TEST_ID).with_timestamp(TEST_TIME).with_schema("dev.example.event", "1")
             .with_fact_source(FactSource {
-                product: Product::new("sykli"),
+                product: Product::new("example"),
                 source_entity: None,
                 event_sequence: Some(7),
             })
@@ -856,7 +780,7 @@ mod tests {
         let json = serde_json::to_string(&occ).unwrap();
         let back: Occurrence = serde_json::from_str(&json).unwrap();
         let fs = back.fact_source.unwrap();
-        assert_eq!(fs.product, Product::new("sykli"));
+        assert_eq!(fs.product, Product::new("example"));
         assert_eq!(fs.event_sequence, Some(7));
     }
 
@@ -881,7 +805,7 @@ mod tests {
                 ],
                 duration_ms: Some(3400),
             })
-            .with_schema("test", "1").build()
+            .with_id(TEST_ID).with_timestamp(TEST_TIME).with_schema("test", "1").build()
             .unwrap();
         let h = occ.history.unwrap();
         assert_eq!(h.steps.len(), 2);
@@ -892,9 +816,9 @@ mod tests {
 
     #[test]
     fn occurrence_serde_skips_none_fields() {
-        let occ = Occurrence::new("polku", OccurrenceType::POD_RESTART)
+        let occ = Occurrence::new("producer", OccurrenceType::POD_RESTART)
             .in_cluster("prod")
-            .with_schema("test", "1").build()
+            .with_id(TEST_ID).with_timestamp(TEST_TIME).with_schema("test", "1").build()
             .unwrap();
         let json = serde_json::to_string(&occ).unwrap();
         assert!(!json.contains("\"outcome\""));
@@ -909,13 +833,13 @@ mod tests {
 
     #[test]
     fn occurrence_serde_roundtrip() {
-        let occ = Occurrence::new("polku", OccurrenceType::KERNEL_OOM_KILL)
+        let occ = Occurrence::new("producer", OccurrenceType::KERNEL_OOM_KILL)
             .severity(Severity::Critical)
             .in_cluster("prod")
             .in_namespace("kube-system")
             .outcome(Outcome::Failure)
             .with_entities(vec!["pod-1".into()])
-            .with_schema("test", "1").build()
+            .with_id(TEST_ID).with_timestamp(TEST_TIME).with_schema("test", "1").build()
             .unwrap();
         let json = serde_json::to_string(&occ).unwrap();
         let back: Occurrence = serde_json::from_str(&json).unwrap();
@@ -930,9 +854,9 @@ mod tests {
 
     #[test]
     fn occurrence_type_field_renamed() {
-        let occ = Occurrence::new("polku", "pod.restart")
+        let occ = Occurrence::new("producer", "pod.restart")
             .in_cluster("prod")
-            .with_schema("test", "1").build()
+            .with_id(TEST_ID).with_timestamp(TEST_TIME).with_schema("test", "1").build()
             .unwrap();
         let json = serde_json::to_string(&occ).unwrap();
         assert!(json.contains("\"type\":\"pod.restart\""));
@@ -942,9 +866,10 @@ mod tests {
 
     #[test]
     fn occurrence_with_generic_data_roundtrip() {
-        let occ = Occurrence::new("tapio", OccurrenceType::KERNEL_OOM_KILL)
+        let occ = Occurrence::new("producer", OccurrenceType::KERNEL_OOM_KILL)
             .severity(Severity::Critical)
             .in_cluster("prod")
+            .with_id(TEST_ID).with_timestamp(TEST_TIME)
             .with_schema("dev.falsesystems.kernel_oom", "1")
             .with_data(serde_json::json!({
                 "event_type": "oom_kill",
@@ -957,7 +882,7 @@ mod tests {
         let json = serde_json::to_string(&occ).unwrap();
         let back: Occurrence = serde_json::from_str(&json).unwrap();
 
-        assert_eq!(back.source, "tapio");
+        assert_eq!(back.source, "producer");
         assert_eq!(back.occurrence_type.as_str(), OccurrenceType::KERNEL_OOM_KILL);
         assert_eq!(back.schema_id, "dev.falsesystems.kernel_oom");
         assert_eq!(back.schema_version, "1");

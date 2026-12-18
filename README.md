@@ -27,8 +27,8 @@ The producer fills **facts** and leaves **reasoning** for downstream; the
 occurrence is past causality. A generic `data` payload carries any domain, and
 `schema_id` / `schema_version` say how to validate it. `OccurrenceType` is a
 `domain.action` string whose category is derived by prefix (e.g.
-`sykli.check.finished` → `Work`), so new event types are categorized by naming
-convention, not by registration.
+`kernel.oom` → `ResourceExhaustion`), so new event types are categorized by
+naming convention, not by registration.
 
 ### The SemanticFact — the claim
 
@@ -52,7 +52,7 @@ is a finite set; `validate_fact` is the finite grammar of legal
 
 The protocol owns **shapes**, never decisions:
 
-- **A product names itself.** `Product::new("sykli")`. There is no list of
+- **A product names itself.** `Product::new("example")`. There is no list of
   products in this crate, and no product-to-relation authority grammar here —
   a product declares its own authority in its own repository.
 - **A producer states facts, never reasoning.** The `error` block is facts;
@@ -105,8 +105,5 @@ cargo build
 cargo test
 ```
 
-The `Occurrence` half was recovered from ahti's history (it lived as the
-`false-protocol` crate, extracted in ahti #11 and deleted in `8284612`) and
-re-typed against the `semantic` half. The crate was renamed from
-`false-agent-protocol` — the protocol is for the whole platform, not just
-agents.
+The `Occurrence` half was re-typed against the `semantic` half: an occurrence
+is the raw event (facts only), and enrichment resolves it into a typed fact.

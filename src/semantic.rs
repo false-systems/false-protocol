@@ -257,7 +257,7 @@ mod tests {
 
     fn source() -> FactSource {
         FactSource {
-            product: Product::new("teko"),
+            product: Product::new("example"),
             source_entity: None,
             event_sequence: None,
         }
@@ -317,7 +317,7 @@ mod tests {
             Relation::Executes,
             EntityRef::Work("work_01".parse().unwrap()),
         );
-        item.source.product = Product::new("sykli");
+        item.source.product = Product::new("example");
         assert!(SemanticProjection::derive([item]).is_ok());
     }
 

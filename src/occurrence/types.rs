@@ -68,15 +68,15 @@ pub enum OccurrenceCategory {
     Scaling,
     /// Security events: policy violations, access denials
     Security,
-    /// Self-observability: Ahti diagnosing itself (ahti.* occurrence types)
+    /// Self-observability: a product observing itself
     SelfObservability,
-    /// Work lifecycle: a check ran, a change merged, a review landed (sykli.*)
+    /// Work lifecycle: a check ran, a change merged, a review landed
     Work,
-    /// Knowledge: a lesson was proposed or accepted (ohjaa.*)
+    /// Knowledge: a lesson was proposed or accepted
     Knowledge,
-    /// Verification: a receipt, a proof, a verdict (sykli.*, gate.*)
+    /// Verification: a receipt, a proof, a verdict
     Verification,
-    /// Trace: a commit traced back to a session (vessa.*)
+    /// Trace: a commit traced back to a session
     Trace,
 }
 
