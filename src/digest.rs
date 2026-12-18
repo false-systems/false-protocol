@@ -1,44 +1,9 @@
-use serde::Serialize;
-use serde_json::{Map, Value};
-use sha2::{Digest as _, Sha256};
+//! Choose the encoding explicitly: `jcs` for new contracts, `v1` for existing ones.
+pub mod jcs;
+pub mod v1;
 
 use crate::error::{ErrorCode, ProtocolError};
-
-pub fn canonical_json(value: &impl Serialize) -> Result<Vec<u8>, ProtocolError> {
-    let mut value =
-        serde_json::to_value(value).map_err(|error| ProtocolError::internal(error.to_string()))?;
-    canonicalize(&mut value);
-    serde_json::to_vec(&value).map_err(|error| ProtocolError::internal(error.to_string()))
-}
-
-pub fn sha256(value: &impl Serialize) -> Result<String, ProtocolError> {
-    Ok(format!(
-        "sha256:{:x}",
-        Sha256::digest(canonical_json(value)?)
-    ))
-}
-
-pub fn sha256_without(value: &impl Serialize, field: &str) -> Result<String, ProtocolError> {
-    let mut value =
-        serde_json::to_value(value).map_err(|error| ProtocolError::internal(error.to_string()))?;
-    let object = value.as_object_mut().ok_or_else(|| {
-        ProtocolError::new(
-            ErrorCode::InvalidRequest,
-            "digest target must be a JSON object",
-            false,
-            "false-agent-protocol",
-        )
-    })?;
-    object.remove(field);
-    canonicalize(&mut value);
-    Ok(format!(
-        "sha256:{:x}",
-        Sha256::digest(
-            serde_json::to_vec(&value)
-                .map_err(|error| ProtocolError::internal(error.to_string()))?
-        )
-    ))
-}
+use serde_json::{Map, Value};
 
 /// The fields a gate receipt's digest covers.
 ///
@@ -78,7 +43,7 @@ pub fn gate_receipt_digest(receipt: &Value) -> Result<String, ProtocolError> {
             ErrorCode::InvalidRequest,
             "gate receipt must be a JSON object",
             false,
-            "false-agent-protocol",
+            "false-protocol",
         )
     })?;
     let mut content = Map::new();
@@ -88,12 +53,12 @@ pub fn gate_receipt_digest(receipt: &Value) -> Result<String, ProtocolError> {
                 ErrorCode::InvalidRequest,
                 format!("gate receipt is missing the `{field}` field its digest covers"),
                 false,
-                "false-agent-protocol",
+                "false-protocol",
             )
         })?;
         content.insert((*field).to_string(), value.clone());
     }
-    sha256(&Value::Object(content))
+    v1::sha256(&Value::Object(content))
 }
 
 /// The receipt id derived from a receipt digest.
@@ -104,28 +69,96 @@ pub fn gate_receipt_id(digest: &str) -> String {
     )
 }
 
-fn canonicalize(value: &mut Value) {
-    match value {
-        Value::Array(items) => items.iter_mut().for_each(canonicalize),
-        Value::Object(object) => {
-            let mut sorted = Map::new();
-            let mut entries = std::mem::take(object).into_iter().collect::<Vec<_>>();
-            entries.sort_by(|left, right| left.0.cmp(&right.0));
-            for (key, mut value) in entries {
-                canonicalize(&mut value);
-                sorted.insert(key, value);
-            }
-            *object = sorted;
-        }
-        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use super::jcs::{canonical_json, canonical_json_from_slice, sha256, sha256_without};
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn raw_input_is_checked_before_map_or_number_conversion() {
+        for raw in [
+            r#"{"a":1,"a":2}"#,
+            r#"[{"nested":{"a":1,"\u0061":null}}]"#,
+            r#"{"x":1e0}"#,
+            "-0.0",
+            "-0e0",
+            "[-0, -0.0]",
+            "-00",
+            "1e-0",
+            "0e0",
+            "1.0",
+            "9007199254740992",
+            "-9007199254740992",
+            "18446744073709551616",
+            "1844674407370955161618446744073709551616",
+            "null true",
+            r#""\uD800""#,
+        ] {
+            assert!(canonical_json_from_slice(raw.as_bytes()).is_err(), "{raw}");
+            assert!(jcs::sha256_from_slice(raw.as_bytes()).is_err(), "{raw}");
+        }
+        let input = br#" { "b": [ -0, null, "\u000F\/\b\n" ], "a": true } "#;
+        let output = br#"{"a":true,"b":[0,null,"\u000f/\b\n"]}"#;
+        assert_eq!(canonical_json_from_slice(input).unwrap(), output);
+        assert_eq!(canonical_json_from_slice(output).unwrap(), output);
+        // Independent reference encoder, including integer -0 and escaped control characters.
+        assert_eq!(
+            jcs::sha256_from_slice(input).unwrap(),
+            "sha256:4020141b34d827912500c2b67d60e0293a3f5ade1a73cef960658698585ac13b"
+        );
+    }
+
+    #[test]
+    fn numeric_looking_objects_are_not_number_tokens() {
+        let object = br#"{"$serde_json::private::Number":"1.5"}"#;
+        assert_eq!(canonical_json_from_slice(object).unwrap(), object);
+        assert!(canonical_json_from_slice(b"1.5").is_err());
+    }
+
+    #[test]
+    fn integer_negative_zero_is_not_a_decimal_or_part_of_a_string() {
+        let input = br#"{"-0":[-0," -0 ","\"-0",{"zero":-0}]}"#;
+        let expected = br#"{"-0":[0," -0 ","\"-0",{"zero":0}]}"#;
+        assert_eq!(canonical_json_from_slice(input).unwrap(), expected);
+    }
+
+    #[test]
+    fn utf16_order_is_recursive_even_inside_arrays() {
+        let value = json!({"\u{e000}":true, "\u{10000}": [2, {"\u{e000}":1, "\u{10000}":null}]});
+        let expected = "{\"\u{10000}\":[2,{\"\u{10000}\":null,\"\u{e000}\":1}],\"\u{e000}\":true}";
+        assert_eq!(canonical_json(&value).unwrap(), expected.as_bytes());
+        let mut signed = value.clone();
+        signed["signature"] = json!("not covered");
+        assert_eq!(
+            sha256_without(&signed, "signature").unwrap(),
+            sha256(&value).unwrap()
+        );
+    }
+
+    #[test]
+    fn only_safe_integers_are_admitted() {
+        for bad in [
+            json!(9007199254740992_u64),
+            json!(-9007199254740992_i64),
+            json!(1.5),
+        ] {
+            let input = json!({"a": [bad]});
+            assert!(canonical_json(&input).is_err());
+            assert!(sha256(&input).is_err());
+            assert!(sha256_without(&input, "other").is_err());
+        }
+        let good = json!([-9007199254740991_i64, 9007199254740991_u64, null]);
+        assert_eq!(
+            canonical_json(&good).unwrap(),
+            b"[-9007199254740991,9007199254740991,null]"
+        );
+        assert_ne!(
+            sha256(&json!({"x":null})).unwrap(),
+            sha256(&json!({})).unwrap()
+        );
+    }
 
     #[test]
     fn object_order_does_not_change_digest() {
@@ -157,6 +190,44 @@ mod gate_receipt_tests {
             "environment": {"operating_system": "macos"},
             "evidence_grade": "isolated_snapshot"
         })
+    }
+
+    #[test]
+    fn receipt_round_trip_preserves_ordinary_json_keys() {
+        let mut original = receipt();
+        original["environment"] = json!({"$serde_json::private::RawValue": "null"});
+        let bytes = serde_json::to_vec(&original).unwrap();
+        let decoded: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(decoded["environment"], original["environment"]);
+        assert_eq!(
+            gate_receipt_digest(&decoded).unwrap(),
+            gate_receipt_digest(&original).unwrap()
+        );
+    }
+
+    #[test]
+    fn gate_receipt_v1_golden_ids() {
+        // The second vector distinguishes the original byte order and number
+        // domain from the integer-only UTF-16 profile.
+        let mut extended = receipt();
+        extended["environment"] = json!({
+            "\u{10000}": [null, 1.5],
+            "\u{e000}": 9_007_199_254_740_992_u64,
+        });
+        for (value, hash) in [
+            (
+                receipt(),
+                "bc3908c9e4aa6bfff40b4c0900d35ab67d6715806e4202687b52eccdcfcb16ae",
+            ),
+            (
+                extended,
+                "3eba20ffbda6773d56cabc43ea6d78dee6494bcfa62fb60844654593a051ad93",
+            ),
+        ] {
+            let digest = gate_receipt_digest(&value).unwrap();
+            assert_eq!(digest, format!("sha256:{hash}"));
+            assert_eq!(gate_receipt_id(&digest), format!("gatercpt_{hash}"));
+        }
     }
 
     #[test]

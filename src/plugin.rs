@@ -39,7 +39,7 @@ macro_rules! string_id {
                         ErrorCode::InvalidRequest,
                         concat!("invalid ", stringify!($name)),
                         false,
-                        "false-agent-protocol",
+                        "false-protocol",
                     ));
                 }
                 Ok(Self(value))
@@ -79,7 +79,7 @@ impl RequestId {
                 ErrorCode::InvalidRequest,
                 "request ID must be nonzero",
                 false,
-                "false-agent-protocol",
+                "false-protocol",
             )
         })
     }
@@ -197,19 +197,22 @@ impl ProtocolRange {
     }
 
     pub fn select(self, offered: Self) -> Result<ProtocolVersion, ProtocolError> {
-        if self.minimum.major != offered.minimum.major
-            || self.maximum.major != offered.maximum.major
-        {
+        let minimum = self.minimum.max(offered.minimum).max(ProtocolVersion::V1);
+        let maximum = self.maximum.min(offered.maximum);
+        if minimum > maximum || minimum.validate().is_err() {
             return Err(ProtocolError::new(
                 ErrorCode::ProtocolIncompatible,
-                "no compatible protocol major version",
+                "no supported protocol version in common",
                 false,
-                "false-agent-protocol",
+                "false-protocol",
             ));
         }
-        Ok(ProtocolVersion {
-            major: self.maximum.major,
-            minor: self.maximum.minor.min(offered.maximum.minor),
+        // Prefer the highest shared minor. When both peers also offer a
+        // newer major, use their shared v1 floor rather than inventing a minor.
+        Ok(if maximum.major == minimum.major {
+            maximum
+        } else {
+            minimum
         })
     }
 }
@@ -318,6 +321,34 @@ impl InitializeResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn negotiation_requires_an_intersection_including_minor_versions() {
+        let v = |minor| ProtocolVersion { major: 1, minor };
+        let range = |lo, hi| ProtocolRange {
+            minimum: v(lo),
+            maximum: v(hi),
+        };
+        assert!(range(0, 0).select(range(1, 1)).is_err());
+        assert!(range(2, 4).select(range(0, 1)).is_err());
+        assert!(range(0, 4).select(range(3, 2)).is_err());
+        assert_eq!(range(1, 3).select(range(2, 4)).unwrap(), v(3));
+        assert_eq!(range(0, 1).select(range(1, 2)).unwrap(), v(1));
+    }
+
+    #[test]
+    fn negotiation_finds_the_supported_major_inside_the_overlap() {
+        let across = ProtocolRange {
+            minimum: ProtocolVersion::V1,
+            maximum: ProtocolVersion { major: 2, minor: 0 },
+        };
+        assert_eq!(across.select(across).unwrap(), ProtocolVersion::V1);
+        let future = ProtocolRange {
+            minimum: across.maximum,
+            ..across
+        };
+        assert!(across.select(future).is_err());
+    }
 
     #[test]
     fn request_ids_and_negotiation_fail_closed() {

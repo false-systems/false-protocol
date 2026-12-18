@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    digest::sha256_without,
+    digest::v1::sha256_without,
     error::{ErrorCode, ProtocolError},
     ChangedPath, CompletionLevel, Extensions, ProtocolVersion, RepositoryPoint, Timestamp,
     WorkPacketEnvelope, WorkflowStatusSummary,
@@ -45,12 +45,17 @@ impl ExecutionContextEnvelope {
                 ErrorCode::ProtocolIncompatible,
                 error.to_string(),
                 false,
-                "false-agent-protocol",
+                "false-protocol",
             )
         })?;
         if let Some(work) = &self.work {
             work.validate().map_err(|error| {
-                ProtocolError::new(ErrorCode::InvalidRequest, error.to_string(), false, "teko")
+                ProtocolError::new(
+                    ErrorCode::InvalidRequest,
+                    error.to_string(),
+                    false,
+                    "false-protocol",
+                )
             })?;
         }
         let expected = sha256_without(self, "context_digest")?;
@@ -59,7 +64,7 @@ impl ExecutionContextEnvelope {
                 ErrorCode::ContextDigestMismatch,
                 "execution context digest does not match its content",
                 false,
-                "toimija",
+                "false-protocol",
             ));
         }
         Ok(())

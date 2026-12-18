@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 420" fill="none">
+  <title>The log layer and the evidence layer</title>
+  <desc>Two layers. Above, the log layer: event.v1, flat and bounded, answering is the stack healthy. Below, the evidence layer, edged in orange, the Occurrence, answering what happened and what caused it.</desc>
+  <rect width="920" height="420" fill="#171715"/>
+  <g stroke="#57594f" stroke-width="1.5">
+    <path d="M10 22H26M18 14V30"/>
+    <path d="M894 398H910M902 390V406"/>
+  </g>
+  <g font-family="monospace">
+    <text x="28" y="44" font-size="11" fill="#b9b3a5" letter-spacing="1">TWO LAYERS, ONE RULE</text>
+    <text x="892" y="44" font-size="11" fill="#57594f" letter-spacing="1" text-anchor="end">FIG. 03 / LOG + EVIDENCE</text>
+  </g>
+  <path d="M28 96H892" stroke="#57594f" stroke-width="1.5"/>
+  <g font-family="monospace">
+    <text x="28" y="126" font-size="12" fill="#b9b3a5" letter-spacing="1">LOG LAYER</text>
+    <text x="28" y="162" font-size="15" fill="#f1ebdc">event.v1 — flat, bounded, privacy-trimmed</text>
+    <text x="892" y="162" font-size="13" fill="#b9b3a5" text-anchor="end">is the stack healthy?</text>
+  </g>
+  <path d="M28 196H892" stroke="#57594f" stroke-width="1.5"/>
+  <rect x="28" y="208" width="864" height="130" stroke="#c75b36" stroke-width="2"/>
+  <circle cx="56" cy="273" r="9" fill="#c75b36"/>
+  <g font-family="monospace">
+    <text x="80" y="252" font-size="12" fill="#c75b36" letter-spacing="1">EVIDENCE LAYER</text>
+    <text x="80" y="288" font-size="15" fill="#f1ebdc">Occurrence — identity, causation, provenance, enrichment</text>
+    <text x="80" y="316" font-size="13" fill="#b9b3a5">what happened, and what caused it — the thing that becomes a typed fact</text>
+  </g>
+  <path d="M28 366H892" stroke="#57594f" stroke-width="1.5"/>
+  <text x="460" y="394" font-family="monospace" font-size="11" fill="#b9b3a5" text-anchor="middle" letter-spacing="1">OPERATIONAL LOGS CANNOT SUBSTITUTE FOR SIGNED EVIDENCE</text>
+</svg>

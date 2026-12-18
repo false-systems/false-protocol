@@ -3,11 +3,6 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::{
-    ActionRef, CompletionWitnessRef, EvidenceRef, GateReceiptRef, GateRef, ObligationRef,
-    RepositoryPointRef, RepositoryRef, SpecRef, ToolCallRef, WorkRef, WorkerRunRef,
-};
-
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum SemanticError {
     #[error("invalid typed reference: expected prefix `{expected_prefix}`, observed `{observed}`")]
@@ -19,17 +14,6 @@ pub enum SemanticError {
         "unsupported protocol major version {observed}; this build supports major {supported}"
     )]
     UnsupportedMajor { supported: u16, observed: u16 },
-    #[error("invalid semantic fact: {subject} {relation:?} {object}")]
-    InvalidFact {
-        subject: &'static str,
-        relation: Relation,
-        object: &'static str,
-    },
-    #[error("conflicting fact authority: product {product:?} cannot author {relation:?}")]
-    ConflictingAuthority {
-        product: Product,
-        relation: Relation,
-    },
     #[error("digest mismatch: expected `{expected}`, observed `{observed}`")]
     DigestMismatch { expected: String, observed: String },
     #[error("invalid protocol payload: {0}")]
@@ -62,71 +46,158 @@ impl Default for ProtocolVersion {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(rename_all = "snake_case")]
-pub enum EntityRef {
-    Spec(SpecRef),
-    Work(WorkRef),
-    Obligation(ObligationRef),
-    Gate(GateRef),
-    GateReceipt(GateReceiptRef),
-    Repository(RepositoryRef),
-    RepositoryPoint(RepositoryPointRef),
-    WorkerRun(WorkerRunRef),
-    Action(ActionRef),
-    ToolCall(ToolCallRef),
-    Evidence(EvidenceRef),
-    CompletionWitness(CompletionWitnessRef),
+/// An opaque identity inside a domain's vocabulary. The namespace can carry
+/// the vocabulary version. IDs are local to the (namespace, kind) pair.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(deny_unknown_fields)]
+pub struct EntityRef {
+    #[serde(deserialize_with = "read_name")]
+    pub namespace: String,
+    #[serde(deserialize_with = "read_name")]
+    pub kind: String,
+    #[serde(deserialize_with = "read_id")]
+    pub id: String,
 }
 
 impl EntityRef {
-    pub fn kind(&self) -> &'static str {
-        match self {
-            Self::Spec(_) => "spec",
-            Self::Work(_) => "work",
-            Self::Obligation(_) => "obligation",
-            Self::Gate(_) => "gate",
-            Self::GateReceipt(_) => "gate_receipt",
-            Self::Repository(_) => "repository",
-            Self::RepositoryPoint(_) => "repository_point",
-            Self::WorkerRun(_) => "worker_run",
-            Self::Action(_) => "action",
-            Self::ToolCall(_) => "tool_call",
-            Self::Evidence(_) => "evidence",
-            Self::CompletionWitness(_) => "completion_witness",
-        }
+    pub fn new(
+        namespace: impl Into<String>,
+        kind: impl Into<String>,
+        id: impl Into<String>,
+    ) -> Result<Self, SemanticError> {
+        let entity = Self {
+            namespace: namespace.into(),
+            kind: kind.into(),
+            id: id.into(),
+        };
+        entity.validate()?;
+        Ok(entity)
+    }
+
+    fn validate(&self) -> Result<(), SemanticError> {
+        validate_name(&self.namespace)?;
+        validate_name(&self.kind)?;
+        validate_local_id(&self.id)
     }
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(rename_all = "snake_case")]
-pub enum Relation {
-    Implements,
-    BoundTo,
-    Requires,
-    Executes,
-    ContainsAction,
-    CausedBy,
-    TransformsFrom,
-    TransformsTo,
-    Verifies,
-    Supports,
-    Invalidates,
-    Closes,
-    SealedBy,
+impl std::fmt::Display for EntityRef {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}:{}:{}", self.namespace, self.kind, self.id)
+    }
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(rename_all = "snake_case")]
-pub enum Product {
-    Teko,
-    Toimija,
-    Worker,
-    Kisko,
-    Sauma,
+/// A predicate name, not a declaration of its meaning or allowed endpoints.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[serde(deny_unknown_fields)]
+pub struct Relation {
+    #[serde(deserialize_with = "read_name")]
+    pub namespace: String,
+    #[serde(deserialize_with = "read_name")]
+    pub name: String,
+}
+
+impl Relation {
+    pub fn new(
+        namespace: impl Into<String>,
+        name: impl Into<String>,
+    ) -> Result<Self, SemanticError> {
+        let relation = Self {
+            namespace: namespace.into(),
+            name: name.into(),
+        };
+        relation.validate()?;
+        Ok(relation)
+    }
+
+    fn validate(&self) -> Result<(), SemanticError> {
+        validate_name(&self.namespace)?;
+        validate_name(&self.name)
+    }
+}
+
+impl std::fmt::Display for Relation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}:{}", self.namespace, self.name)
+    }
+}
+
+fn validate_name(value: &str) -> Result<(), SemanticError> {
+    if !value.split('.').all(|part| {
+        let mut bytes = part.bytes();
+        bytes.next().is_some_and(|b| b.is_ascii_alphanumeric())
+            && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+    }) {
+        return Err(SemanticError::InvalidPayload(
+            "invalid namespace, kind or relation name".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn validate_local_id(value: &str) -> Result<(), SemanticError> {
+    if value.is_empty() || value.contains(char::is_whitespace) || value.contains(char::is_control) {
+        return Err(SemanticError::InvalidPayload(
+            "expected a nonempty ID without whitespace or controls".into(),
+        ));
+    }
+    Ok(())
+}
+
+fn read_name<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<String, D::Error> {
+    let name = String::deserialize(decoder)?;
+    validate_name(&name).map_err(serde::de::Error::custom)?;
+    Ok(name)
+}
+
+fn read_id<'de, D: serde::Deserializer<'de>>(decoder: D) -> Result<String, D::Error> {
+    let id = String::deserialize(decoder)?;
+    validate_local_id(&id).map_err(serde::de::Error::custom)?;
+    Ok(id)
+}
+
+/// A product's own name, as it self-declares. The protocol defines the *shape*
+/// of a fact — not which products exist or what each may assert. A product
+/// names itself, and its authority grammar lives in its own repository.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String")]
+pub struct Product(String);
+
+impl TryFrom<String> for Product {
+    type Error = SemanticError;
+
+    fn try_from(id: String) -> Result<Self, Self::Error> {
+        Self::new(id)
+    }
+}
+
+impl Product {
+    pub fn new(id: impl Into<String>) -> Result<Self, SemanticError> {
+        let id = id.into();
+        if id.trim().is_empty()
+            || id.contains(char::is_control)
+            || id.contains(['\u{2028}', '\u{2029}'])
+        {
+            return Err(SemanticError::InvalidPayload(
+                "product name must be nonempty and fit one line".into(),
+            ));
+        }
+        Ok(Self(id))
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for Product {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(deny_unknown_fields)]
 pub struct FactSource {
     pub product: Product,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -135,93 +206,51 @@ pub struct FactSource {
     pub event_sequence: Option<u64>,
 }
 
+impl FactSource {
+    pub(crate) fn validate(&self) -> Result<(), SemanticError> {
+        if let Some(source) = &self.source_entity {
+            source.validate()?;
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(deny_unknown_fields)]
 pub struct SemanticFact {
     pub subject: EntityRef,
     pub relation: Relation,
     pub object: EntityRef,
     pub source: FactSource,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub evidence: Vec<EvidenceRef>,
+    pub evidence: Vec<EntityRef>,
 }
 
+/// Check syntax only. A source must name a product (enforced by `Product`).
+/// The dictionary owns direction and meaning. Products check authority and
+/// whether the supplied evidence suffices.
 pub fn validate_fact(fact: &SemanticFact) -> Result<(), SemanticError> {
-    use EntityRef::*;
-    use Relation::*;
-
-    let valid = matches!(
-        (&fact.subject, fact.relation, &fact.object),
-        (Work(_), Implements, Spec(_))
-            | (Work(_), BoundTo, RepositoryPoint(_))
-            | (WorkerRun(_), BoundTo, RepositoryPoint(_))
-            | (GateReceipt(_), BoundTo, RepositoryPoint(_))
-            | (Work(_), Requires, Obligation(_))
-            | (Work(_), Requires, Gate(_))
-            | (WorkerRun(_), Executes, Work(_))
-            | (WorkerRun(_), ContainsAction, Action(_))
-            | (Action(_), CausedBy, ToolCall(_))
-            | (Action(_), TransformsFrom, RepositoryPoint(_))
-            | (WorkerRun(_), TransformsFrom, RepositoryPoint(_))
-            | (Action(_), TransformsTo, RepositoryPoint(_))
-            | (WorkerRun(_), TransformsTo, RepositoryPoint(_))
-            | (GateReceipt(_), Verifies, RepositoryPoint(_))
-            | (GateReceipt(_), Supports, Obligation(_))
-            | (Evidence(_), Supports, Obligation(_))
-            | (Evidence(_), Supports, CompletionWitness(_))
-            | (RepositoryPoint(_), Invalidates, GateReceipt(_))
-            | (CompletionWitness(_), Closes, Work(_))
-            | (Evidence(_), SealedBy, Evidence(_))
-            | (CompletionWitness(_), SealedBy, Evidence(_))
-    );
-    if valid {
-        Ok(())
-    } else {
-        Err(SemanticError::InvalidFact {
-            subject: fact.subject.kind(),
-            relation: fact.relation,
-            object: fact.object.kind(),
-        })
+    fact.subject.validate()?;
+    fact.relation.validate()?;
+    fact.object.validate()?;
+    fact.source.validate()?;
+    for evidence in &fact.evidence {
+        evidence.validate()?;
     }
+    Ok(())
 }
 
-fn validate_fact_source(fact: &SemanticFact) -> Result<(), SemanticError> {
-    use Product::{Kisko, Sauma, Teko, Toimija, Worker};
-    use Relation::*;
-    let allowed = match fact.source.product {
-        Teko => matches!(
-            fact.relation,
-            Implements | BoundTo | Requires | Verifies | Supports | Closes | SealedBy
-        ),
-        Toimija => matches!(
-            fact.relation,
-            BoundTo | TransformsFrom | TransformsTo | Invalidates
-        ),
-        Worker | Kisko => matches!(
-            fact.relation,
-            Executes
-                | BoundTo
-                | ContainsAction
-                | CausedBy
-                | TransformsFrom
-                | TransformsTo
-                | Supports
-                | SealedBy
-        ),
-        Sauma => fact.relation == SealedBy,
-    };
-    if allowed {
-        Ok(())
-    } else {
-        Err(SemanticError::ConflictingAuthority {
-            product: fact.source.product,
-            relation: fact.relation,
-        })
-    }
+/// Projections with self-declared product names cannot be decoded by v1 readers.
+/// Keep their format independent of work/worker negotiation.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum ProjectionFormat {
+    #[serde(rename = "semantic-projection.v2")]
+    V2,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SemanticProjection {
-    pub protocol: ProtocolVersion,
+    pub protocol: ProjectionFormat,
     pub entities: Vec<EntityRef>,
     pub facts: Vec<SemanticFact>,
 }
@@ -232,14 +261,14 @@ impl SemanticProjection {
         let mut unique = BTreeSet::new();
         for fact in facts {
             validate_fact(&fact)?;
-            validate_fact_source(&fact)?;
             entities.insert(fact.subject.clone());
             entities.insert(fact.object.clone());
-            entities.extend(fact.evidence.iter().cloned().map(EntityRef::Evidence));
+            entities.extend(fact.source.source_entity.iter().cloned());
+            entities.extend(fact.evidence.iter().cloned());
             unique.insert(fact);
         }
         Ok(Self {
-            protocol: ProtocolVersion::V1,
+            protocol: ProjectionFormat::V2,
             entities: entities.into_iter().collect(),
             facts: unique.into_iter().collect(),
         })
@@ -250,11 +279,8 @@ impl SemanticProjection {
             .iter()
             .map(|fact| {
                 format!(
-                    "{} {:?} {} [{}]",
-                    display_ref(&fact.subject),
-                    fact.relation,
-                    display_ref(&fact.object),
-                    format!("{:?}", fact.source.product).to_ascii_lowercase()
+                    "{} {} {} [{}]",
+                    fact.subject, fact.relation, fact.object, fact.source.product
                 )
             })
             .collect::<Vec<_>>()
@@ -262,102 +288,84 @@ impl SemanticProjection {
     }
 }
 
-fn display_ref(entity: &EntityRef) -> &str {
-    match entity {
-        EntityRef::Spec(value) => value.as_str(),
-        EntityRef::Work(value) => value.as_str(),
-        EntityRef::Obligation(value) => value.as_str(),
-        EntityRef::Gate(value) => value.as_str(),
-        EntityRef::GateReceipt(value) => value.as_str(),
-        EntityRef::Repository(value) => value.as_str(),
-        EntityRef::RepositoryPoint(value) => value.as_str(),
-        EntityRef::WorkerRun(value) => value.as_str(),
-        EntityRef::Action(value) => value.as_str(),
-        EntityRef::ToolCall(value) => value.as_str(),
-        EntityRef::Evidence(value) => value.as_str(),
-        EntityRef::CompletionWitness(value) => value.as_str(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn source() -> FactSource {
-        FactSource {
-            product: Product::Teko,
-            source_entity: None,
-            event_sequence: None,
-        }
-    }
-
-    fn fact(subject: EntityRef, relation: Relation, object: EntityRef) -> SemanticFact {
+    fn fact() -> SemanticFact {
         SemanticFact {
-            subject,
-            relation,
-            object,
-            source: source(),
-            evidence: Vec::new(),
+            subject: EntityRef::new("one.v1", "item", "a").unwrap(),
+            relation: Relation::new("one.v1", "points_to").unwrap(),
+            object: EntityRef::new("two.v1", "item", "a").unwrap(),
+            source: FactSource {
+                product: Product::new("example").unwrap(),
+                source_entity: Some(EntityRef::new("audit.v1", "source", "a").unwrap()),
+                event_sequence: Some(1),
+            },
+            evidence: vec![EntityRef::new("audit.v1", "record", "a").unwrap()],
         }
     }
 
     #[test]
-    fn required_allowed_shapes_validate() {
-        let work = EntityRef::Work("work_01".parse().unwrap());
-        let spec = EntityRef::Spec("spec_01".parse().unwrap());
-        let run = EntityRef::WorkerRun("run_01".parse().unwrap());
-        let point = EntityRef::RepositoryPoint("rpoint_01".parse().unwrap());
-        assert!(validate_fact(&fact(work.clone(), Relation::Implements, spec)).is_ok());
-        assert!(validate_fact(&fact(run, Relation::Executes, work.clone())).is_ok());
-        assert!(validate_fact(&fact(work, Relation::BoundTo, point)).is_ok());
+    fn rejects_bad_names_and_ids_in_memory_and_on_the_wire() {
+        for name in [
+            "", " ", "a..b", ".first", "last.", "a:b", "a/b", "one\ntwo", "a☃",
+        ] {
+            assert!(EntityRef::new(name, "item", "a").is_err());
+            assert!(Relation::new("one", name).is_err());
+        }
+        let mut bad = fact();
+        bad.subject.kind.clear();
+        let mut bad_relation = fact();
+        bad_relation.relation.namespace.clear();
+        let mut bad_object = fact();
+        bad_object.object.id.push(' ');
+        let mut bad_source = fact();
+        bad_source.source.source_entity.as_mut().unwrap().id.clear();
+        let mut bad_evidence = fact();
+        bad_evidence.evidence[0].namespace = "a..b".into();
+        for malformed in [bad, bad_relation, bad_object, bad_source, bad_evidence] {
+            assert!(validate_fact(&malformed).is_err());
+            let wire = serde_json::to_value(&malformed).unwrap();
+            assert!(serde_json::from_value::<SemanticFact>(wire).is_err());
+            assert!(SemanticProjection::derive([malformed]).is_err());
+        }
     }
 
     #[test]
-    fn forbidden_shapes_fail() {
-        let run = EntityRef::WorkerRun("run_01".parse().unwrap());
-        let spec = EntityRef::Spec("spec_01".parse().unwrap());
-        assert!(validate_fact(&fact(run, Relation::Implements, spec)).is_err());
-
-        let point = EntityRef::RepositoryPoint("rpoint_01".parse().unwrap());
-        let work = EntityRef::Work("work_01".parse().unwrap());
-        assert!(validate_fact(&fact(point, Relation::Closes, work)).is_err());
+    fn projection_keeps_namespaces_provenance_and_distinct_citations() {
+        let first = fact();
+        let mut other = fact();
+        other.evidence[0].id = "b".into();
+        let view =
+            SemanticProjection::derive([first.clone(), other.clone(), first.clone()]).unwrap();
+        assert_eq!(view, SemanticProjection::derive([other, first]).unwrap());
+        assert_eq!(view.facts.len(), 2);
+        assert_eq!(view.entities.len(), 5);
+        assert!(view
+            .render()
+            .contains("one.v1:item:a one.v1:points_to two.v1:item:a [example]"));
     }
 
     #[test]
-    fn projection_is_sorted_and_deduplicated() {
-        let item = fact(
-            EntityRef::Work("work_01".parse().unwrap()),
-            Relation::Implements,
-            EntityRef::Spec("spec_01".parse().unwrap()),
+    fn projection_format_is_distinct_from_the_v1_worker_protocol() {
+        let projection = SemanticProjection::derive([fact()]).unwrap();
+        let mut wire = serde_json::to_value(&projection).unwrap();
+        assert_eq!(wire["protocol"], "semantic-projection.v2");
+        assert_eq!(
+            serde_json::from_value::<SemanticProjection>(wire.clone()).unwrap(),
+            projection
         );
-        let projection = SemanticProjection::derive([item.clone(), item]).unwrap();
-        assert_eq!(projection.facts.len(), 1);
-        assert_eq!(projection.entities.len(), 2);
+        wire["protocol"] = serde_json::json!({"major":1, "minor":0});
+        assert!(serde_json::from_value::<SemanticProjection>(wire).is_err());
     }
 
     #[test]
-    fn projection_rejects_conflicting_product_authority() {
-        let mut item = fact(
-            EntityRef::WorkerRun("run_01".parse().unwrap()),
-            Relation::Executes,
-            EntityRef::Work("work_01".parse().unwrap()),
-        );
-        item.source.product = Product::Teko;
-        assert!(matches!(
-            SemanticProjection::derive([item]),
-            Err(SemanticError::ConflictingAuthority { .. })
-        ));
-    }
-
-    #[test]
-    fn neutral_workers_may_author_worker_facts() {
-        let mut item = fact(
-            EntityRef::WorkerRun("run_01".parse().unwrap()),
-            Relation::Executes,
-            EntityRef::Work("work_01".parse().unwrap()),
-        );
-        item.source.product = Product::Worker;
-        assert!(SemanticProjection::derive([item]).is_ok());
+    fn product_names_must_fit_one_display_row() {
+        for name in [" ", "first\nsecond", "a\rb"] {
+            assert!(Product::new(name).is_err());
+            assert!(serde_json::from_value::<Product>(serde_json::json!(name)).is_err());
+        }
     }
 
     #[test]

@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 460" fill="none">
+  <title>The two halves: the Occurrence and the SemanticFact</title>
+  <desc>On a dark panel. Left, the Occurrence, an orange circle, facts only. A dashed arrow, labelled enrichment resolves, points right to the SemanticFact: a subject-relation-object claim.</desc>
+  <rect width="920" height="460" fill="#171715"/>
+  <g stroke="#57594f" stroke-width="1.5">
+    <path d="M10 22H26M18 14V30"/>
+    <path d="M894 438H910M902 430V446"/>
+  </g>
+  <g font-family="monospace">
+    <text x="28" y="44" font-size="11" fill="#b9b3a5" letter-spacing="1">THE TWO HALVES</text>
+    <text x="892" y="44" font-size="11" fill="#57594f" letter-spacing="1" text-anchor="end">FIG. 01 / EVENT + CLAIM</text>
+  </g>
+  <circle cx="230" cy="235" r="86" fill="#c75b36"/>
+  <circle cx="230" cy="235" r="62" stroke="#171715" stroke-width="1.5"/>
+  <g font-family="monospace" text-anchor="middle">
+    <text x="230" y="230" font-size="17" letter-spacing="1.5" fill="#171715">OCCURRENCE</text>
+    <text x="230" y="252" font-size="11" fill="#171715">facts only</text>
+    <text x="230" y="356" font-size="11" fill="#b9b3a5" letter-spacing="0.5">raw event · id · causation · error block</text>
+  </g>
+  <g stroke="#b9b3a5" stroke-width="1.5">
+    <path d="M320 235H560" stroke-dasharray="5 6"/>
+    <path d="M552 227L560 235L552 243"/>
+  </g>
+  <text x="440" y="216" font-family="monospace" font-size="11" fill="#b9b3a5" text-anchor="middle" letter-spacing="1">enrichment resolves</text>
+  <rect x="590" y="185" width="300" height="100" stroke="#f1ebdc" stroke-width="1.5"/>
+  <g font-family="monospace">
+    <text x="610" y="214" font-size="12" fill="#b9b3a5" letter-spacing="1">SEMANTICFACT</text>
+    <text x="610" y="246" font-size="15" fill="#f1ebdc">subject → relation → object</text>
+    <text x="610" y="270" font-size="11" fill="#b9b3a5">the typed claim</text>
+  </g>
+  <text x="460" y="418" font-family="monospace" font-size="11" fill="#b9b3a5" text-anchor="middle" letter-spacing="1">PRODUCERS FILL FACTS · REASONING IS DOWNSTREAM'S</text>
+</svg>

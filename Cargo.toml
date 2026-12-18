@@ -1,10 +1,10 @@
 [package]
-name = "false-agent-protocol"
-version = "0.1.3"
+name = "false-protocol"
+version = "0.2.0"
 edition = "2021"
 license = "MIT"
-description = "Versioned runtime contracts shared by False Systems products"
-repository = "https://github.com/false-systems/false-agent-protocol"
+description = "FALSE Protocol — Functional AI-native Semantic Events: the versioned runtime contracts composing False Systems products"
+repository = "https://github.com/false-systems/false-protocol"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
