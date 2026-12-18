@@ -11,7 +11,7 @@
     <text x="892" y="44" font-size="11" fill="#57594f" letter-spacing="1" text-anchor="end">FIG. 02 / CAUSATION + CORRELATION</text>
     <g font-size="11" fill="#57594f" letter-spacing="1">
       <text x="70" y="92">EVENT</text>
-      <text x="330" y="92">PRODUCT · STATION</text>
+      <text x="330" y="92">ROLE · STATION</text>
       <text x="620" y="92">PLACE IN THE STACK</text>
     </g>
   </g>
@@ -20,7 +20,7 @@
   <g font-family="monospace">
     <text x="70" y="141" font-size="15" fill="#f1ebdc">work.started</text>
     <text x="70" y="159" font-size="11" fill="#b9b3a5">the packet built, an agent launched</text>
-    <text x="330" y="150" font-size="13" fill="#f1ebdc">toimija · orient</text>
+    <text x="330" y="150" font-size="13" fill="#f1ebdc">orient · the door</text>
     <text x="620" y="150" font-size="13" fill="#c75b36">root</text>
   </g>
   <path d="M28 182H892" stroke="#57594f" stroke-width="1"/>
@@ -28,7 +28,7 @@
   <g font-family="monospace">
     <text x="70" y="219" font-size="15" fill="#f1ebdc">check.finished</text>
     <text x="70" y="237" font-size="11" fill="#b9b3a5">a gate run concluded</text>
-    <text x="330" y="228" font-size="13" fill="#f1ebdc">sykli · prove</text>
+    <text x="330" y="228" font-size="13" fill="#f1ebdc">prove · the gate</text>
     <text x="620" y="228" font-size="13" fill="#f1ebdc">caused by work.started</text>
   </g>
   <path d="M28 260H892" stroke="#57594f" stroke-width="1"/>
@@ -36,7 +36,7 @@
   <g font-family="monospace">
     <text x="70" y="297" font-size="15" fill="#f1ebdc">session.traced</text>
     <text x="70" y="315" font-size="11" fill="#b9b3a5">a commit traced to a session</text>
-    <text x="330" y="306" font-size="13" fill="#f1ebdc">vessa · trace</text>
+    <text x="330" y="306" font-size="13" fill="#f1ebdc">trace · the ledger</text>
     <text x="620" y="306" font-size="13" fill="#f1ebdc">caused by check.finished</text>
   </g>
   <path d="M28 338H892" stroke="#57594f" stroke-width="1.5"/>
