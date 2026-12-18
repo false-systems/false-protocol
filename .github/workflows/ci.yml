@@ -15,11 +15,8 @@ jobs:
         with:
           components: clippy
 
-      - name: Test
+      - name: Test including clean-lines
         run: cargo test --locked
 
       - name: Clippy
         run: cargo clippy --locked --all-targets -- -D warnings
-
-      - name: Clean-lines
-        run: bash .github/ci/clean-lines.sh

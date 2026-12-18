@@ -1049,7 +1049,7 @@ mod tests {
 
     #[test]
     fn occurrence_with_history_block() {
-        let occ = Occurrence::new("portti", "deployment.update")
+        let occ = Occurrence::new("producer", "deployment.update")
             .in_cluster("prod")
             .with_history(OccurrenceHistory {
                 steps: vec![
