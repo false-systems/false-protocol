@@ -5,7 +5,6 @@ use ulid::Ulid;
 
 use super::blocks::*;
 use super::error::ProtocolError;
-use super::payloads::*;
 use super::types::*;
 
 // === OccurrenceType ===
@@ -64,6 +63,15 @@ const CATEGORY_PREFIXES: &[(&str, OccurrenceCategory)] = &[
     ("security.", OccurrenceCategory::Security),
     ("policy.", OccurrenceCategory::Security),
     ("ahti.", OccurrenceCategory::SelfObservability),
+    ("sykli.check", OccurrenceCategory::Work),
+    ("sykli.review", OccurrenceCategory::Verification),
+    ("sykli.land", OccurrenceCategory::Work),
+    ("sykli.", OccurrenceCategory::Verification),
+    ("ohjaa.", OccurrenceCategory::Knowledge),
+    ("vessa.", OccurrenceCategory::Trace),
+    ("toimija.", OccurrenceCategory::Work),
+    ("work.", OccurrenceCategory::Work),
+    ("knowledge.", OccurrenceCategory::Knowledge),
 ];
 
 impl OccurrenceType {
@@ -112,6 +120,13 @@ impl OccurrenceType {
     pub const AHTI_QUERY_LATENCY_SPIKE: &'static str = "ahti.query.latency_spike";
     pub const AHTI_STORAGE_DISK_PRESSURE: &'static str = "ahti.storage.disk_pressure";
     pub const AHTI_CHECKPOINT_COMPLETED: &'static str = "ahti.checkpoint.completed";
+    pub const SYKLI_CHECK_FINISHED: &'static str = "sykli.check.finished";
+    pub const SYKLI_REVIEW_VERDICT: &'static str = "sykli.review.verdict";
+    pub const SYKLI_LAND_MERGED: &'static str = "sykli.land.merged";
+    pub const OHJAA_KNOWLEDGE_PROPOSED: &'static str = "ohjaa.knowledge.proposed";
+    pub const OHJAA_KNOWLEDGE_ACCEPTED: &'static str = "ohjaa.knowledge.accepted";
+    pub const VESSA_SESSION_TRACED: &'static str = "vessa.session.traced";
+    pub const TOIMIJA_WORK_STARTED: &'static str = "toimija.work.started";
 }
 
 // === Occurrence ===
@@ -137,6 +152,11 @@ pub struct Occurrence {
     pub outcome: Option<Outcome>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub correlation_keys: Vec<String>,
+    /// The occurrence this one directly caused (mechanical causation, a single
+    /// parent pointer). Distinct from `correlation_keys`, which group a whole
+    /// flow without order.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub causation_id: Option<String>,
 
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<OccurrenceError>,
@@ -166,24 +186,18 @@ pub struct Occurrence {
     #[serde(default)]
     pub enrichment_state: EnrichmentState,
 
+    /// Domain-specific payload, as JSON. The typed structs in `payloads` are
+    /// reference shapes for the infra domain; any domain's data rides here, so
+    /// the envelope stays closed and the payload stays open.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub network_data: Option<NetworkEventData>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub kernel_data: Option<KernelEventData>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub container_data: Option<ContainerEventData>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub k8s_data: Option<K8sEventData>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub process_data: Option<ProcessEventData>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub scheduling_data: Option<SchedulingEventData>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub node_data: Option<NodeEventData>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub resource_data: Option<ResourceEventData>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub otel_data: Option<OtelEventData>,
+    pub data: Option<serde_json::Value>,
+    /// The schema this payload satisfies, so a consumer can validate `data`
+    /// without sharing the producer's domain logic (Ahti's `schema_id` /
+    /// `schema_version`).
+    #[serde(default)]
+    pub schema_id: String,
+    #[serde(default)]
+    pub schema_version: String,
 }
 
 // === Builder ===
@@ -201,6 +215,7 @@ impl Occurrence {
             severity: Severity::Info,
             outcome: None,
             correlation_keys: Vec::new(),
+            causation_id: None,
             error: None,
             reasoning: None,
             history: None,
@@ -213,15 +228,9 @@ impl Occurrence {
             parent_span_id: None,
             duration_us: None,
             enrichment_state: EnrichmentState::Raw,
-            network_data: None,
-            kernel_data: None,
-            container_data: None,
-            k8s_data: None,
-            process_data: None,
-            scheduling_data: None,
-            node_data: None,
-            resource_data: None,
-            otel_data: None,
+            data: None,
+            schema_id: String::new(),
+            schema_version: String::new(),
         }
     }
 
@@ -286,6 +295,25 @@ impl Occurrence {
         self
     }
 
+    /// Name the occurrence this one directly caused.
+    pub fn with_causation(mut self, causation_id: impl Into<String>) -> Self {
+        self.causation_id = Some(causation_id.into());
+        self
+    }
+
+    /// Bind the payload to its schema, so a consumer can validate `data`.
+    pub fn with_schema(mut self, schema_id: impl Into<String>, schema_version: impl Into<String>) -> Self {
+        self.schema_id = schema_id.into();
+        self.schema_version = schema_version.into();
+        self
+    }
+
+    /// Attach the domain-specific payload.
+    pub fn with_data(mut self, data: serde_json::Value) -> Self {
+        self.data = Some(data);
+        self
+    }
+
     /// Validate all invariants and return the Occurrence.
     pub fn build(self) -> Result<Self, ProtocolError> {
         self.validate()?;
@@ -305,9 +333,21 @@ impl Occurrence {
         if self.occurrence_type.as_str().trim().is_empty() {
             return Err(ProtocolError::InvalidOccurrence("type is required".into()));
         }
-        if self.cluster.trim().is_empty() {
+        if self.schema_id.trim().is_empty() {
             return Err(ProtocolError::InvalidOccurrence(
-                "cluster is required".into(),
+                "schema_id is required".into(),
+            ));
+        }
+        if self.schema_version.trim().is_empty() {
+            return Err(ProtocolError::InvalidOccurrence(
+                "schema_version is required".into(),
+            ));
+        }
+        // The facts-only law: reasoning is downstream's work, so it may only
+        // appear once the occurrence has been enriched past causality.
+        if self.reasoning.is_some() && self.enrichment_state < EnrichmentState::CausalityScored {
+            return Err(ProtocolError::InvalidOccurrence(
+                "reasoning requires enrichment_state at or past causality_scored".into(),
             ));
         }
 
@@ -556,7 +596,7 @@ mod tests {
             .severity(Severity::Critical)
             .in_cluster("prod-us-east")
             .in_namespace("default")
-            .build();
+            .with_schema("test", "1").build();
         assert!(occ.is_ok());
         let occ = occ.unwrap();
         assert_eq!(occ.source, "polku");
@@ -595,7 +635,7 @@ mod tests {
     fn builder_empty_source_fails() {
         let result = Occurrence::new("", OccurrenceType::POD_RESTART)
             .in_cluster("prod")
-            .build();
+            .with_schema("test", "1").build();
         assert!(result.is_err());
         assert!(result
             .unwrap_err()
@@ -607,25 +647,35 @@ mod tests {
     fn builder_whitespace_source_fails() {
         let result = Occurrence::new("  ", OccurrenceType::POD_RESTART)
             .in_cluster("prod")
-            .build();
+            .with_schema("test", "1").build();
         assert!(result.is_err());
     }
 
     #[test]
     fn builder_empty_type_fails() {
-        let result = Occurrence::new("polku", "").in_cluster("prod").build();
+        let result = Occurrence::new("polku", "").in_cluster("prod").with_schema("test", "1").build();
         assert!(result.is_err());
         assert!(result.unwrap_err().to_string().contains("type is required"));
     }
 
     #[test]
-    fn builder_empty_cluster_fails() {
-        let result = Occurrence::new("polku", OccurrenceType::POD_RESTART).build();
+    fn builder_without_cluster_succeeds() {
+        // cluster is now optional: a work occurrence on a laptop has no cluster.
+        let occ = Occurrence::new("sykli", OccurrenceType::SYKLI_CHECK_FINISHED)
+            .with_schema("test", "1")
+            .build()
+            .unwrap();
+        assert_eq!(occ.cluster, "");
+    }
+
+    #[test]
+    fn builder_empty_schema_fails() {
+        let result = Occurrence::new("polku", OccurrenceType::POD_RESTART).in_cluster("prod").build();
         assert!(result.is_err());
         assert!(result
             .unwrap_err()
             .to_string()
-            .contains("cluster is required"));
+            .contains("schema_id is required"));
     }
 
     #[test]
@@ -633,7 +683,7 @@ mod tests {
         let occ = Occurrence::new("polku", OccurrenceType::POD_RESTART)
             .in_cluster("prod")
             .outcome(Outcome::Failure)
-            .build()
+            .with_schema("test", "1").build()
             .unwrap();
         assert_eq!(occ.outcome, Some(Outcome::Failure));
     }
@@ -643,7 +693,7 @@ mod tests {
         let occ = Occurrence::new("polku", OccurrenceType::POD_RESTART)
             .in_cluster("prod")
             .with_entities(vec!["pod-1".into(), "node-1".into()])
-            .build()
+            .with_schema("test", "1").build()
             .unwrap();
         assert_eq!(occ.entity_ids.len(), 2);
     }
@@ -657,7 +707,7 @@ mod tests {
                 "span-456".into(),
                 Some("span-000".into()),
             )
-            .build()
+            .with_schema("test", "1").build()
             .unwrap();
         assert_eq!(occ.trace_id, Some("trace-123".to_string()));
         assert_eq!(occ.span_id, Some("span-456".to_string()));
@@ -672,7 +722,7 @@ mod tests {
         let ts = Utc.with_ymd_and_hms(2025, 6, 15, 12, 0, 0).unwrap();
         let occ = Occurrence::new_at("tapio", "kernel.oom_kill", ts)
             .in_cluster("prod")
-            .build()
+            .with_schema("test", "1").build()
             .unwrap();
         assert_eq!(occ.timestamp, ts);
         // ULID should embed the same millisecond timestamp
@@ -692,7 +742,7 @@ mod tests {
                 possible_causes: vec!["Memory leak".into(), "Undersized limits".into()],
                 ..Default::default()
             })
-            .build()
+            .with_schema("test", "1").build()
             .unwrap();
         let err = occ.error.unwrap();
         assert_eq!(err.code, "OOM_KILL");
@@ -701,7 +751,7 @@ mod tests {
 
     #[test]
     fn occurrence_with_reasoning_block() {
-        let occ = Occurrence::new("ahti", "service.disruption")
+        let mut occ = Occurrence::new("ahti", "service.disruption")
             .in_cluster("prod")
             .with_reasoning(OccurrenceReasoning {
                 summary: "OOM kill caused pod restart".into(),
@@ -722,12 +772,60 @@ mod tests {
                 }],
                 alternative_explanations: Vec::new(),
             })
-            .build()
-            .unwrap();
+            .with_schema("test", "1");
+        occ.enrichment_state = EnrichmentState::FullyEnriched;
+        let occ = occ.build().unwrap();
         let r = occ.reasoning.unwrap();
         assert_eq!(r.confidence, 0.87);
         assert!(r.root_cause.is_some());
         assert_eq!(r.patterns_matched.len(), 1);
+    }
+
+    #[test]
+    fn reasoning_requires_enrichment_past_causality() {
+        // The facts-only law: a Raw occurrence may carry facts, never reasoning.
+        let occ = Occurrence::new("ahti", "service.disruption")
+            .in_cluster("prod")
+            .with_schema("test", "1")
+            .with_reasoning(OccurrenceReasoning {
+                summary: "OOM kill caused pod restart".into(),
+                explanation: None,
+                confidence: 0.87,
+                steps: Vec::new(),
+                root_cause: None,
+                causal_chain: Vec::new(),
+                patterns_matched: Vec::new(),
+                alternative_explanations: Vec::new(),
+            });
+        assert!(occ.clone().build().is_err());
+        // Once enriched past causality, reasoning is downstream's to write.
+        let mut enriched = occ;
+        enriched.enrichment_state = EnrichmentState::FullyEnriched;
+        assert!(enriched.build().is_ok());
+    }
+
+    #[test]
+    fn category_work_domains() {
+        assert_eq!(
+            OccurrenceType::new("sykli.check.finished").category(),
+            Some(OccurrenceCategory::Work)
+        );
+        assert_eq!(
+            OccurrenceType::new("ohjaa.knowledge.proposed").category(),
+            Some(OccurrenceCategory::Knowledge)
+        );
+        assert_eq!(
+            OccurrenceType::new("vessa.session.traced").category(),
+            Some(OccurrenceCategory::Trace)
+        );
+        assert_eq!(
+            OccurrenceType::new("sykli.review.verdict").category(),
+            Some(OccurrenceCategory::Verification)
+        );
+        assert_eq!(
+            OccurrenceType::new("toimija.work.started").category(),
+            Some(OccurrenceCategory::Work)
+        );
     }
 
     #[test]
@@ -751,7 +849,7 @@ mod tests {
                 ],
                 duration_ms: Some(3400),
             })
-            .build()
+            .with_schema("test", "1").build()
             .unwrap();
         let h = occ.history.unwrap();
         assert_eq!(h.steps.len(), 2);
@@ -764,7 +862,7 @@ mod tests {
     fn occurrence_serde_skips_none_fields() {
         let occ = Occurrence::new("polku", OccurrenceType::POD_RESTART)
             .in_cluster("prod")
-            .build()
+            .with_schema("test", "1").build()
             .unwrap();
         let json = serde_json::to_string(&occ).unwrap();
         assert!(!json.contains("\"outcome\""));
@@ -773,7 +871,8 @@ mod tests {
         assert!(!json.contains("\"history\""));
         assert!(!json.contains("\"namespace\""));
         assert!(!json.contains("\"trace_id\""));
-        assert!(!json.contains("\"network_data\""));
+        assert!(!json.contains("\"data\""));
+        assert!(!json.contains("\"causation_id\""));
     }
 
     #[test]
@@ -784,7 +883,7 @@ mod tests {
             .in_namespace("kube-system")
             .outcome(Outcome::Failure)
             .with_entities(vec!["pod-1".into()])
-            .build()
+            .with_schema("test", "1").build()
             .unwrap();
         let json = serde_json::to_string(&occ).unwrap();
         let back: Occurrence = serde_json::from_str(&json).unwrap();
@@ -801,46 +900,38 @@ mod tests {
     fn occurrence_type_field_renamed() {
         let occ = Occurrence::new("polku", "pod.restart")
             .in_cluster("prod")
-            .build()
+            .with_schema("test", "1").build()
             .unwrap();
         let json = serde_json::to_string(&occ).unwrap();
         assert!(json.contains("\"type\":\"pod.restart\""));
     }
 
-    // --- Typed Payloads ---
+    // --- Generic payload ---
 
     #[test]
-    fn occurrence_with_kernel_payload_roundtrip() {
+    fn occurrence_with_generic_data_roundtrip() {
         let occ = Occurrence::new("tapio", OccurrenceType::KERNEL_OOM_KILL)
             .severity(Severity::Critical)
             .in_cluster("prod")
+            .with_schema("dev.falsesystems.kernel_oom", "1")
+            .with_data(serde_json::json!({
+                "event_type": "oom_kill",
+                "command": "java",
+                "oom_victim_comm": "java"
+            }))
             .build()
             .unwrap();
-        let mut occ = occ;
-        occ.kernel_data = Some(KernelEventData {
-            event_type: "oom_kill".into(),
-            pid: 42,
-            command: "java".into(),
-            oom_victim_pid: Some(99),
-            oom_victim_comm: Some("java".into()),
-            memory_requested: Some(2_147_483_648),
-            signal: None,
-            syscall_name: None,
-        });
 
         let json = serde_json::to_string(&occ).unwrap();
         let back: Occurrence = serde_json::from_str(&json).unwrap();
 
         assert_eq!(back.source, "tapio");
-        assert_eq!(
-            back.occurrence_type.as_str(),
-            OccurrenceType::KERNEL_OOM_KILL
-        );
-        let kd = back.kernel_data.unwrap();
-        assert_eq!(kd.pid, 42);
-        assert_eq!(kd.oom_victim_pid, Some(99));
-        assert_eq!(kd.memory_requested, Some(2_147_483_648));
-        assert!(back.network_data.is_none());
-        assert!(back.container_data.is_none());
+        assert_eq!(back.occurrence_type.as_str(), OccurrenceType::KERNEL_OOM_KILL);
+        assert_eq!(back.schema_id, "dev.falsesystems.kernel_oom");
+        assert_eq!(back.schema_version, "1");
+        let data = back.data.unwrap();
+        assert_eq!(data["event_type"], "oom_kill");
+        assert_eq!(data["command"], "java");
+        assert_eq!(data["oom_victim_comm"], "java");
     }
 }

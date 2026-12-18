@@ -70,6 +70,14 @@ pub enum OccurrenceCategory {
     Security,
     /// Self-observability: Ahti diagnosing itself (ahti.* occurrence types)
     SelfObservability,
+    /// Work lifecycle: a check ran, a change merged, a review landed (sykli.*)
+    Work,
+    /// Knowledge: a lesson was proposed or accepted (ohjaa.*)
+    Knowledge,
+    /// Verification: a receipt, a proof, a verdict (sykli.*, gate.*)
+    Verification,
+    /// Trace: a commit traced back to a session (vessa.*)
+    Trace,
 }
 
 #[cfg(test)]

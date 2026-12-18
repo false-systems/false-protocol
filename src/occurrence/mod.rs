@@ -9,13 +9,13 @@
 //! The *fact* half — the typed `SemanticFact`/`Relation` — lives in `semantic`.
 mod blocks;
 mod error;
-mod occurrence;
+mod event;
 mod payloads;
 mod types;
 
 pub use blocks::*;
 pub use error::ProtocolError;
-pub use occurrence::*;
+pub use event::*;
 pub use payloads::*;
 pub use types::*;
 
