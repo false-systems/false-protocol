@@ -674,8 +674,8 @@ mod tests {
             let json = serde_json::to_vec(&event).unwrap();
             let back: Occurrence = serde_json::from_slice(&json).unwrap();
             assert_eq!(
-                crate::digest::sha256(&event).unwrap(),
-                crate::digest::sha256(&back).unwrap()
+                crate::digest::jcs::sha256_from_slice(&json).unwrap(),
+                crate::digest::jcs::sha256_from_slice(&serde_json::to_vec(&back).unwrap()).unwrap()
             );
             assert_eq!(event.data, back.data);
         }
