@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 
 /// Structured error information (FALSE Protocol Error block).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OccurrenceError {
     pub code: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -43,6 +44,7 @@ impl From<ConfidenceBps> for u16 {
 
 /// Analysis information (FALSE Protocol Reasoning block).
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OccurrenceReasoning {
     pub summary: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -65,6 +67,7 @@ pub struct OccurrenceReasoning {
 
 /// Reference to a causal occurrence.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CauseRef {
     pub occurrence_id: String,
     #[serde(rename = "type")]
@@ -77,6 +80,7 @@ pub struct CauseRef {
 
 /// Record of a matched causality pattern.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PatternMatch {
     pub pattern_id: String,
     pub name: String,
@@ -85,6 +89,7 @@ pub struct PatternMatch {
 
 /// Lifecycle history (FALSE Protocol History block).
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct OccurrenceHistory {
     pub steps: Vec<HistoryStep>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -92,6 +97,7 @@ pub struct OccurrenceHistory {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct HistoryStep {
     pub description: String,
     #[serde(skip_serializing_if = "Option::is_none")]

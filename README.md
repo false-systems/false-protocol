@@ -33,7 +33,10 @@ say how to validate it. `OccurrenceType` is a `domain.action` string whose
 category is derived by prefix — `kernel.oom` → `ResourceExhaustion` — so a new
 event type is categorized by naming, not by registration. Both schema fields
 are required even when `data` is absent. An explicit JSON `null` payload stays
-distinct from absence across a round trip. A cluster is optional.
+distinct from absence across a round trip. Unknown fields in the typed event
+and its evidence blocks are rejected, not dropped. Put domain fields in
+`data`. The event time and optional `received_at` require an RFC 3339 date,
+time and offset. A cluster is optional.
 
 A **SemanticFact** is an attributable claim. The subject, relation and object
 can belong to different dictionaries. For example:
@@ -146,7 +149,9 @@ digests, and compatibility fixtures round them out.
 
 Neither contract transports occurrences or semantic projections implicitly.
 The work and worker protocols remain at 1.0; negotiation requires overlapping
-version ranges, including the minor versions. Projections have their own
+version ranges, including the minor versions. Peers prefer the highest shared
+v1 minor when their overlap ends in v1. If it extends to another major, they
+select the lowest shared v1 version. Projections have their own
 `protocol` marker, `"semantic-projection.v2"`, for namespaced claims and
 self-declared product names. This is the unreleased v2 format; there is no
 separate fixed-vocabulary v2. Prefixed work and worker IDs stay unchanged.
@@ -191,8 +196,8 @@ the grammar — domain dictionaries live with their products.
 And it stays clean by law:
 
 - **Four dependencies, no more.** `serde`, `serde_json`, `sha2`, `thiserror`.
-  No clock, no id generator, no async runtime, no HTTP client. `id` and
-  `timestamp` are producer-supplied strings (RFC 3339).
+  No clock, no id generator, no async runtime, no HTTP client. Producers
+  supply the event ID and RFC 3339 timestamp.
 - **No product or platform names.** Test sources are role names; the category
   map is plain domain vocabulary.
 - **No authority, no decisions.** `Product` is a transparent newtype;

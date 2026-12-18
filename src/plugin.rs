@@ -197,9 +197,9 @@ impl ProtocolRange {
     }
 
     pub fn select(self, offered: Self) -> Result<ProtocolVersion, ProtocolError> {
-        let minimum = self.minimum.max(offered.minimum);
+        let minimum = self.minimum.max(offered.minimum).max(ProtocolVersion::V1);
         let maximum = self.maximum.min(offered.maximum);
-        if minimum > maximum || maximum.validate().is_err() {
+        if minimum > maximum || minimum.validate().is_err() {
             return Err(ProtocolError::new(
                 ErrorCode::ProtocolIncompatible,
                 "no supported protocol version in common",
@@ -207,7 +207,13 @@ impl ProtocolRange {
                 "false-protocol",
             ));
         }
-        Ok(maximum)
+        // Prefer the highest shared minor. When both peers also offer a
+        // newer major, use their shared v1 floor rather than inventing a minor.
+        Ok(if maximum.major == minimum.major {
+            maximum
+        } else {
+            minimum
+        })
     }
 }
 
@@ -328,6 +334,20 @@ mod tests {
         assert!(range(0, 4).select(range(3, 2)).is_err());
         assert_eq!(range(1, 3).select(range(2, 4)).unwrap(), v(3));
         assert_eq!(range(0, 1).select(range(1, 2)).unwrap(), v(1));
+    }
+
+    #[test]
+    fn negotiation_finds_the_supported_major_inside_the_overlap() {
+        let across = ProtocolRange {
+            minimum: ProtocolVersion::V1,
+            maximum: ProtocolVersion { major: 2, minor: 0 },
+        };
+        assert_eq!(across.select(across).unwrap(), ProtocolVersion::V1);
+        let future = ProtocolRange {
+            minimum: across.maximum,
+            ..across
+        };
+        assert!(across.select(future).is_err());
     }
 
     #[test]

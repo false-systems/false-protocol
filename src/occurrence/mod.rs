@@ -11,6 +11,7 @@ mod chain;
 mod error;
 mod event;
 mod payloads;
+mod time;
 mod types;
 
 pub use blocks::*;

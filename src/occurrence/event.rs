@@ -11,7 +11,7 @@ use crate::semantic::FactSource;
 /// Hierarchical occurrence type: "domain.action" (e.g., "kernel.oom_kill").
 ///
 /// Stored as a string for extensibility but has well-known constants.
-/// Format: `^[a-z0-9]+\.[a-z0-9._]+$`
+/// Format: `^[a-z0-9]+(\.[a-z0-9_]+)+$`
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct OccurrenceType(String);
@@ -33,6 +33,16 @@ impl OccurrenceType {
 
     pub fn as_str(&self) -> &str {
         &self.0
+    }
+
+    fn is_valid(&self) -> bool {
+        let word = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+        !self.domain().is_empty()
+            && self.domain().bytes().all(word)
+            && self
+                .action()
+                .split('.')
+                .all(|part| !part.is_empty() && part.bytes().all(|b| word(b) || b == b'_'))
     }
 }
 
@@ -112,7 +122,7 @@ macro_rules! occurrence_fields {
         pub struct Occurrence { $($fields)* }
 
         #[derive(Deserialize)]
-        #[serde(remote = "Occurrence")]
+        #[serde(remote = "Occurrence", deny_unknown_fields)]
         struct WireOccurrence { $($fields)* }
     };
 }
@@ -346,9 +356,18 @@ impl Occurrence {
         if self.id.trim().is_empty() {
             return Err(ProtocolError::InvalidOccurrence("id is required".into()));
         }
-        if self.timestamp.trim().is_empty() {
+        if super::time::rfc3339(&self.timestamp).is_none() {
             return Err(ProtocolError::InvalidOccurrence(
-                "timestamp is required".into(),
+                "timestamp must be an RFC 3339 date-time".into(),
+            ));
+        }
+        if self
+            .received_at
+            .as_deref()
+            .is_some_and(|time| super::time::rfc3339(time).is_none())
+        {
+            return Err(ProtocolError::InvalidOccurrence(
+                "received_at must be an RFC 3339 date-time".into(),
             ));
         }
         if self.source.trim().is_empty() {
@@ -358,6 +377,11 @@ impl Occurrence {
         }
         if self.occurrence_type.as_str().trim().is_empty() {
             return Err(ProtocolError::InvalidOccurrence("type is required".into()));
+        }
+        if !self.occurrence_type.is_valid() {
+            return Err(ProtocolError::InvalidOccurrence(
+                "type must have the form domain.action".into(),
+            ));
         }
         if self.schema_id.trim().is_empty() {
             return Err(ProtocolError::InvalidOccurrence(
@@ -670,6 +694,77 @@ mod tests {
             .with_id(TEST_ID)
             .with_timestamp(TEST_TIME)
             .with_schema("test", "1")
+    }
+
+    #[test]
+    fn wire_rejects_misspelled_evidence_but_preserves_custom_data() {
+        let payload = serde_json::json!({"causation_Id":"custom", "fact_sorce":1});
+        let wire = serde_json::to_value(raw_event().with_data(payload.clone())).unwrap();
+        let decoded: Occurrence = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(decoded.data, Some(payload));
+        for field in ["causation_Id", "fact_sorce"] {
+            let mut bad = wire.clone();
+            bad[field] = "parent".into();
+            assert!(
+                serde_json::from_value::<Occurrence>(bad).is_err(),
+                "{field}"
+            );
+        }
+    }
+
+    #[test]
+    fn nested_evidence_cannot_be_silently_discarded() {
+        let mut wire = serde_json::to_value(raw_event()).unwrap();
+        wire["history"] = serde_json::json!({"steps":[{"description":"started","timestmp":"x"}]});
+        assert!(serde_json::from_value::<Occurrence>(wire).is_err());
+    }
+
+    #[test]
+    fn event_times_require_a_calendar_date_time_and_offset() {
+        for valid in [
+            "2024-02-29T23:59:59.0001+01:30",
+            "2000-02-29t00:00:00z",
+            "1990-12-31T15:59:60-08:00",
+        ] {
+            raw_event().with_timestamp(valid).build().unwrap();
+        }
+        for invalid in [
+            "yesterday",
+            "2024-01-01",
+            "1900-02-29T12:00:00Z",
+            "2024-04-31T10:00:00Z",
+            "2024-01-01T24:00:00Z",
+            "2024-01-01T00:00:00",
+            "2024-01-01T00:00:00.Z",
+            "2024-01-01T00:00:00+00:60",
+            "2024-01-01T00:00:60Z",
+            "2024-01-01T00:00:00Zextra",
+        ] {
+            let event = raw_event().with_timestamp(invalid);
+            let bytes = serde_json::to_vec(&event).unwrap();
+            assert!(event.build().is_err(), "{invalid}");
+            assert!(serde_json::from_slice::<Occurrence>(&bytes).is_err());
+            assert!(raw_event().with_received_at(invalid).build().is_err());
+        }
+    }
+
+    #[test]
+    fn event_type_requires_domain_and_action() {
+        for name in [
+            "work",
+            ".start",
+            "work.",
+            "work..start",
+            "Work.start",
+            "w.bad name",
+        ] {
+            let mut event = raw_event();
+            event.occurrence_type = OccurrenceType::new(name);
+            assert!(event.build().is_err(), "{name}");
+        }
+        let mut event = raw_event();
+        event.occurrence_type = OccurrenceType::new("other2.run.step_1");
+        event.build().unwrap();
     }
 
     #[test]
