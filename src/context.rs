@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    digest::sha256_without,
+    digest::v1::sha256_without,
     error::{ErrorCode, ProtocolError},
     ChangedPath, CompletionLevel, Extensions, ProtocolVersion, RepositoryPoint, Timestamp,
     WorkPacketEnvelope, WorkflowStatusSummary,
