@@ -103,11 +103,21 @@ impl OccurrenceType {
 
 // === Occurrence ===
 
-/// The fundamental event type. All sources normalize to this.
-///
-/// Required fields: id, timestamp, source, occurrence_type, cluster.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct Occurrence {
+// Share the field list without exposing the unchecked decoder as a public
+// Occurrence::deserialize method. Only the trait implementation calls it.
+macro_rules! occurrence_fields {
+    ($($fields:tt)*) => {
+        /// The event shared by all sources. Build and decode both validate it.
+        #[derive(Debug, Clone, Serialize)]
+        pub struct Occurrence { $($fields)* }
+
+        #[derive(Deserialize)]
+        #[serde(remote = "Occurrence")]
+        struct WireOccurrence { $($fields)* }
+    };
+}
+
+occurrence_fields! {
     pub id: String,
     /// Producer-supplied event time (RFC 3339). Advisory; causal ordering uses
     /// `received_at` when present.
@@ -129,7 +139,7 @@ pub struct Occurrence {
     pub outcome: Option<Outcome>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub correlation_keys: Vec<String>,
-    /// The occurrence this one directly caused (mechanical causation, a single
+    /// The occurrence that directly caused this one (mechanical causation, a single
     /// parent pointer). Distinct from `correlation_keys`, which group a whole
     /// flow without order.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -145,6 +155,7 @@ pub struct Occurrence {
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub entity_ids: Vec<String>,
 
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub cluster: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub namespace: Option<String>,
@@ -166,14 +177,31 @@ pub struct Occurrence {
     /// Domain-specific payload, as JSON. The typed structs in `payloads` are
     /// reference shapes for the infra domain; any domain's data rides here, so
     /// the envelope stays closed and the payload stays open.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "present_data",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub data: Option<serde_json::Value>,
     /// The schema this payload satisfies, so a consumer can validate `data`
     /// without sharing the producer's domain logic.
-    #[serde(default)]
     pub schema_id: String,
-    #[serde(default)]
     pub schema_version: String,
+}
+
+// Only an absent field means None. JSON null is a payload in its own right.
+fn present_data<'de, D: serde::Deserializer<'de>>(
+    decoder: D,
+) -> Result<Option<serde_json::Value>, D::Error> {
+    serde_json::Value::deserialize(decoder).map(Some)
+}
+
+impl<'de> Deserialize<'de> for Occurrence {
+    fn deserialize<D: serde::Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
+        WireOccurrence::deserialize(decoder)?
+            .build()
+            .map_err(serde::de::Error::custom)
+    }
 }
 
 // === Builder ===
@@ -267,7 +295,7 @@ impl Occurrence {
         self
     }
 
-    /// Name the occurrence this one directly caused.
+    /// Name the parent occurrence that directly caused this one.
     pub fn with_causation(mut self, causation_id: impl Into<String>) -> Self {
         self.causation_id = Some(causation_id.into());
         self
@@ -282,7 +310,11 @@ impl Occurrence {
     }
 
     /// Bind the payload to its schema, so a consumer can validate `data`.
-    pub fn with_schema(mut self, schema_id: impl Into<String>, schema_version: impl Into<String>) -> Self {
+    pub fn with_schema(
+        mut self,
+        schema_id: impl Into<String>,
+        schema_version: impl Into<String>,
+    ) -> Self {
         self.schema_id = schema_id.into();
         self.schema_version = schema_version.into();
         self
@@ -337,11 +369,21 @@ impl Occurrence {
                 "schema_version is required".into(),
             ));
         }
-        // The facts-only law: reasoning is downstream's work, so it may only
-        // appear once the occurrence has been enriched past causality.
-        if self.reasoning.is_some() && self.enrichment_state < EnrichmentState::CausalityScored {
+        if self.fact_source.is_some() && self.enrichment_state == EnrichmentState::Raw {
             return Err(ProtocolError::InvalidOccurrence(
-                "reasoning requires enrichment_state at or past causality_scored".into(),
+                "fact_source requires entity resolution".into(),
+            ));
+        }
+        let error_analysis = self.error.as_ref().is_some_and(|error| {
+            error.why_it_matters.is_some()
+                || !error.possible_causes.is_empty()
+                || error.suggested_fix.is_some()
+        });
+        if (self.reasoning.is_some() || error_analysis)
+            && self.enrichment_state < EnrichmentState::CausalityScored
+        {
+            return Err(ProtocolError::InvalidOccurrence(
+                "reasoning and error analysis require causality_scored or later".into(),
             ));
         }
 
@@ -578,7 +620,10 @@ mod tests {
             .severity(Severity::Critical)
             .in_cluster("prod-us-east")
             .in_namespace("default")
-            .with_id(TEST_ID).with_timestamp(TEST_TIME).with_schema("test", "1").build();
+            .with_id(TEST_ID)
+            .with_timestamp(TEST_TIME)
+            .with_schema("test", "1")
+            .build();
         assert!(occ.is_ok());
         let occ = occ.unwrap();
         assert_eq!(occ.source, "producer");
@@ -600,24 +645,90 @@ mod tests {
     }
 
     #[test]
-    fn occurrence_backward_compat_missing_received_at() {
+    fn wire_allows_missing_cluster_and_received_at() {
         let json = r#"{
             "id": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
             "timestamp": "2024-01-01T00:00:00Z",
             "source": "producer",
             "type": "kernel.oom_kill",
             "severity": "critical",
-            "cluster": "prod"
+            "schema_id": "test",
+            "schema_version": "1"
         }"#;
         let occ: Occurrence = serde_json::from_str(json).unwrap();
         assert_eq!(occ.received_at, None);
+        assert!(occ.cluster.is_empty());
+    }
+
+    fn raw_event() -> Occurrence {
+        Occurrence::new("producer", "work.started")
+            .with_id(TEST_ID)
+            .with_timestamp(TEST_TIME)
+            .with_schema("test", "1")
+    }
+
+    #[test]
+    fn data_null_is_not_absence_and_digest_survives_transport() {
+        for event in [raw_event().with_data(serde_json::Value::Null), raw_event()] {
+            let event = event.build().unwrap();
+            let json = serde_json::to_vec(&event).unwrap();
+            let back: Occurrence = serde_json::from_slice(&json).unwrap();
+            assert_eq!(
+                crate::digest::sha256(&event).unwrap(),
+                crate::digest::sha256(&back).unwrap()
+            );
+            assert_eq!(event.data, back.data);
+        }
+    }
+
+    #[test]
+    fn direct_deserialize_also_checks_the_event() {
+        let json = serde_json::to_value(raw_event().with_schema(" ", "1")).unwrap();
+        assert!(Occurrence::deserialize(json).is_err());
+    }
+
+    #[test]
+    fn wire_requires_valid_schema_fields() {
+        for key in ["schema_id", "schema_version"] {
+            let mut json = serde_json::to_value(raw_event()).unwrap();
+            json.as_object_mut().unwrap().remove(key);
+            assert!(serde_json::from_value::<Occurrence>(json.clone()).is_err());
+            json[key] = " ".into();
+            assert!(serde_json::from_value::<Occurrence>(json).is_err());
+        }
+    }
+
+    #[test]
+    fn raw_events_reject_analysis_in_error_blocks() {
+        for error in [
+            OccurrenceError {
+                possible_causes: vec!["timeout".into()],
+                ..Default::default()
+            },
+            OccurrenceError {
+                why_it_matters: Some("impact".into()),
+                ..Default::default()
+            },
+            OccurrenceError {
+                suggested_fix: Some("retry".into()),
+                ..Default::default()
+            },
+        ] {
+            let event = raw_event().with_error(error);
+            let json = serde_json::to_vec(&event).unwrap();
+            assert!(event.build().is_err());
+            assert!(serde_json::from_slice::<Occurrence>(&json).is_err());
+        }
     }
 
     #[test]
     fn builder_empty_source_fails() {
         let result = Occurrence::new("", OccurrenceType::POD_RESTART)
             .in_cluster("prod")
-            .with_id(TEST_ID).with_timestamp(TEST_TIME).with_schema("test", "1").build();
+            .with_id(TEST_ID)
+            .with_timestamp(TEST_TIME)
+            .with_schema("test", "1")
+            .build();
         assert!(result.is_err());
         assert!(result
             .unwrap_err()
@@ -629,13 +740,21 @@ mod tests {
     fn builder_whitespace_source_fails() {
         let result = Occurrence::new("  ", OccurrenceType::POD_RESTART)
             .in_cluster("prod")
-            .with_id(TEST_ID).with_timestamp(TEST_TIME).with_schema("test", "1").build();
+            .with_id(TEST_ID)
+            .with_timestamp(TEST_TIME)
+            .with_schema("test", "1")
+            .build();
         assert!(result.is_err());
     }
 
     #[test]
     fn builder_empty_type_fails() {
-        let result = Occurrence::new("producer", "").in_cluster("prod").with_id(TEST_ID).with_timestamp(TEST_TIME).with_schema("test", "1").build();
+        let result = Occurrence::new("producer", "")
+            .in_cluster("prod")
+            .with_id(TEST_ID)
+            .with_timestamp(TEST_TIME)
+            .with_schema("test", "1")
+            .build();
         assert!(result.is_err());
         assert!(result.unwrap_err().to_string().contains("type is required"));
     }
@@ -644,7 +763,10 @@ mod tests {
     fn builder_without_cluster_succeeds() {
         // cluster is now optional: a work occurrence on a laptop has no cluster.
         let occ = Occurrence::new("producer", OccurrenceType::POD_RESTART)
-            .with_id(TEST_ID).with_timestamp(TEST_TIME).with_schema("test", "1").build()
+            .with_id(TEST_ID)
+            .with_timestamp(TEST_TIME)
+            .with_schema("test", "1")
+            .build()
             .unwrap();
         assert_eq!(occ.cluster, "");
     }
@@ -653,7 +775,9 @@ mod tests {
     fn builder_empty_schema_fails() {
         let result = Occurrence::new("producer", OccurrenceType::POD_RESTART)
             .in_cluster("prod")
-            .with_id(TEST_ID).with_timestamp(TEST_TIME).build();
+            .with_id(TEST_ID)
+            .with_timestamp(TEST_TIME)
+            .build();
         assert!(result.is_err());
         assert!(result
             .unwrap_err()
@@ -666,7 +790,10 @@ mod tests {
         let occ = Occurrence::new("producer", OccurrenceType::POD_RESTART)
             .in_cluster("prod")
             .outcome(Outcome::Failure)
-            .with_id(TEST_ID).with_timestamp(TEST_TIME).with_schema("test", "1").build()
+            .with_id(TEST_ID)
+            .with_timestamp(TEST_TIME)
+            .with_schema("test", "1")
+            .build()
             .unwrap();
         assert_eq!(occ.outcome, Some(Outcome::Failure));
     }
@@ -676,7 +803,10 @@ mod tests {
         let occ = Occurrence::new("producer", OccurrenceType::POD_RESTART)
             .in_cluster("prod")
             .with_entities(vec!["pod-1".into(), "node-1".into()])
-            .with_id(TEST_ID).with_timestamp(TEST_TIME).with_schema("test", "1").build()
+            .with_id(TEST_ID)
+            .with_timestamp(TEST_TIME)
+            .with_schema("test", "1")
+            .build()
             .unwrap();
         assert_eq!(occ.entity_ids.len(), 2);
     }
@@ -690,7 +820,10 @@ mod tests {
                 "span-456".into(),
                 Some("span-000".into()),
             )
-            .with_id(TEST_ID).with_timestamp(TEST_TIME).with_schema("test", "1").build()
+            .with_id(TEST_ID)
+            .with_timestamp(TEST_TIME)
+            .with_schema("test", "1")
+            .build()
             .unwrap();
         assert_eq!(occ.trace_id, Some("trace-123".to_string()));
         assert_eq!(occ.span_id, Some("span-456".to_string()));
@@ -701,7 +834,7 @@ mod tests {
 
     #[test]
     fn occurrence_with_error_block() {
-        let occ = Occurrence::new("producer", OccurrenceType::KERNEL_OOM_KILL)
+        let mut occ = Occurrence::new("producer", OccurrenceType::KERNEL_OOM_KILL)
             .in_cluster("prod")
             .with_error(OccurrenceError {
                 code: "OOM_KILL".into(),
@@ -710,8 +843,11 @@ mod tests {
                 possible_causes: vec!["Memory leak".into(), "Undersized limits".into()],
                 ..Default::default()
             })
-            .with_id(TEST_ID).with_timestamp(TEST_TIME).with_schema("test", "1").build()
-            .unwrap();
+            .with_id(TEST_ID)
+            .with_timestamp(TEST_TIME)
+            .with_schema("test", "1");
+        occ.enrichment_state = EnrichmentState::CausalityScored;
+        let occ = occ.build().unwrap();
         let err = occ.error.unwrap();
         assert_eq!(err.code, "OOM_KILL");
         assert_eq!(err.possible_causes.len(), 2);
@@ -721,23 +857,24 @@ mod tests {
     fn occurrence_with_reasoning_block() {
         let mut occ = Occurrence::new("producer", "service.disruption")
             .in_cluster("prod")
-            .with_id(TEST_ID).with_timestamp(TEST_TIME)
+            .with_id(TEST_ID)
+            .with_timestamp(TEST_TIME)
             .with_reasoning(OccurrenceReasoning {
                 summary: "OOM kill caused pod restart".into(),
                 explanation: Some("Memory pressure triggered kernel OOM killer".into()),
-                confidence: 0.87,
+                confidence_bps: 8700.try_into().unwrap(),
                 steps: vec!["Detected OOM".into(), "Linked to pod restart".into()],
                 root_cause: Some(CauseRef {
                     occurrence_id: "01ARZ3NDEKTSV4RRFFQ69G5FAV".into(),
                     cause_type: "kernel.oom_kill".into(),
                     summary: Some("OOM kill on node-1".into()),
-                    confidence: Some(0.92),
+                    confidence_bps: Some(9200.try_into().unwrap()),
                 }),
                 causal_chain: Vec::new(),
                 patterns_matched: vec![PatternMatch {
                     pattern_id: "p-oom-restart".into(),
                     name: "OOM Kill → Pod Restart".into(),
-                    confidence: 0.94,
+                    confidence_bps: 9400.try_into().unwrap(),
                 }],
                 alternative_explanations: Vec::new(),
             })
@@ -745,7 +882,7 @@ mod tests {
         occ.enrichment_state = EnrichmentState::FullyEnriched;
         let occ = occ.build().unwrap();
         let r = occ.reasoning.unwrap();
-        assert_eq!(r.confidence, 0.87);
+        assert_eq!(u16::from(r.confidence_bps), 8700);
         assert!(r.root_cause.is_some());
         assert_eq!(r.patterns_matched.len(), 1);
     }
@@ -755,12 +892,13 @@ mod tests {
         // The facts-only law: a Raw occurrence may carry facts, never reasoning.
         let occ = Occurrence::new("producer", "service.disruption")
             .in_cluster("prod")
-            .with_id(TEST_ID).with_timestamp(TEST_TIME)
+            .with_id(TEST_ID)
+            .with_timestamp(TEST_TIME)
             .with_schema("test", "1")
             .with_reasoning(OccurrenceReasoning {
                 summary: "OOM kill caused pod restart".into(),
                 explanation: None,
-                confidence: 0.87,
+                confidence_bps: 8700.try_into().unwrap(),
                 steps: Vec::new(),
                 root_cause: None,
                 causal_chain: Vec::new(),
@@ -776,19 +914,23 @@ mod tests {
 
     #[test]
     fn occurrence_with_fact_source_roundtrip() {
-        let occ = Occurrence::new("producer", OccurrenceType::POD_RESTART)
-            .with_id(TEST_ID).with_timestamp(TEST_TIME).with_schema("dev.example.event", "1")
+        let mut occ = Occurrence::new("producer", OccurrenceType::POD_RESTART)
+            .with_id(TEST_ID)
+            .with_timestamp(TEST_TIME)
+            .with_schema("dev.example.event", "1")
             .with_fact_source(FactSource {
-                product: Product::new("example"),
+                product: Product::new("example").unwrap(),
                 source_entity: None,
                 event_sequence: Some(7),
-            })
-            .build()
-            .unwrap();
+            });
+        assert!(occ.clone().build().is_err());
+        assert!(serde_json::from_value::<Occurrence>(serde_json::to_value(&occ).unwrap()).is_err());
+        occ.enrichment_state = EnrichmentState::EntityResolved;
+        let occ = occ.build().unwrap();
         let json = serde_json::to_string(&occ).unwrap();
         let back: Occurrence = serde_json::from_str(&json).unwrap();
         let fs = back.fact_source.unwrap();
-        assert_eq!(fs.product, Product::new("example"));
+        assert_eq!(fs.product.as_str(), "example");
         assert_eq!(fs.event_sequence, Some(7));
     }
 
@@ -813,7 +955,10 @@ mod tests {
                 ],
                 duration_ms: Some(3400),
             })
-            .with_id(TEST_ID).with_timestamp(TEST_TIME).with_schema("test", "1").build()
+            .with_id(TEST_ID)
+            .with_timestamp(TEST_TIME)
+            .with_schema("test", "1")
+            .build()
             .unwrap();
         let h = occ.history.unwrap();
         assert_eq!(h.steps.len(), 2);
@@ -826,7 +971,10 @@ mod tests {
     fn occurrence_serde_skips_none_fields() {
         let occ = Occurrence::new("producer", OccurrenceType::POD_RESTART)
             .in_cluster("prod")
-            .with_id(TEST_ID).with_timestamp(TEST_TIME).with_schema("test", "1").build()
+            .with_id(TEST_ID)
+            .with_timestamp(TEST_TIME)
+            .with_schema("test", "1")
+            .build()
             .unwrap();
         let json = serde_json::to_string(&occ).unwrap();
         assert!(!json.contains("\"outcome\""));
@@ -847,7 +995,10 @@ mod tests {
             .in_namespace("kube-system")
             .outcome(Outcome::Failure)
             .with_entities(vec!["pod-1".into()])
-            .with_id(TEST_ID).with_timestamp(TEST_TIME).with_schema("test", "1").build()
+            .with_id(TEST_ID)
+            .with_timestamp(TEST_TIME)
+            .with_schema("test", "1")
+            .build()
             .unwrap();
         let json = serde_json::to_string(&occ).unwrap();
         let back: Occurrence = serde_json::from_str(&json).unwrap();
@@ -864,7 +1015,10 @@ mod tests {
     fn occurrence_type_field_renamed() {
         let occ = Occurrence::new("producer", "pod.restart")
             .in_cluster("prod")
-            .with_id(TEST_ID).with_timestamp(TEST_TIME).with_schema("test", "1").build()
+            .with_id(TEST_ID)
+            .with_timestamp(TEST_TIME)
+            .with_schema("test", "1")
+            .build()
             .unwrap();
         let json = serde_json::to_string(&occ).unwrap();
         assert!(json.contains("\"type\":\"pod.restart\""));
@@ -877,7 +1031,8 @@ mod tests {
         let occ = Occurrence::new("producer", OccurrenceType::KERNEL_OOM_KILL)
             .severity(Severity::Critical)
             .in_cluster("prod")
-            .with_id(TEST_ID).with_timestamp(TEST_TIME)
+            .with_id(TEST_ID)
+            .with_timestamp(TEST_TIME)
             .with_schema("dev.falsesystems.kernel_oom", "1")
             .with_data(serde_json::json!({
                 "event_type": "oom_kill",
@@ -891,7 +1046,10 @@ mod tests {
         let back: Occurrence = serde_json::from_str(&json).unwrap();
 
         assert_eq!(back.source, "producer");
-        assert_eq!(back.occurrence_type.as_str(), OccurrenceType::KERNEL_OOM_KILL);
+        assert_eq!(
+            back.occurrence_type.as_str(),
+            OccurrenceType::KERNEL_OOM_KILL
+        );
         assert_eq!(back.schema_id, "dev.falsesystems.kernel_oom");
         assert_eq!(back.schema_version, "1");
         let data = back.data.unwrap();

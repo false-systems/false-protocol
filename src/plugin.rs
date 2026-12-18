@@ -197,20 +197,17 @@ impl ProtocolRange {
     }
 
     pub fn select(self, offered: Self) -> Result<ProtocolVersion, ProtocolError> {
-        if self.minimum.major != offered.minimum.major
-            || self.maximum.major != offered.maximum.major
-        {
+        let minimum = self.minimum.max(offered.minimum);
+        let maximum = self.maximum.min(offered.maximum);
+        if minimum > maximum || maximum.validate().is_err() {
             return Err(ProtocolError::new(
                 ErrorCode::ProtocolIncompatible,
-                "no compatible protocol major version",
+                "no supported protocol version in common",
                 false,
                 "false-protocol",
             ));
         }
-        Ok(ProtocolVersion {
-            major: self.maximum.major,
-            minor: self.maximum.minor.min(offered.maximum.minor),
-        })
+        Ok(maximum)
     }
 }
 
@@ -318,6 +315,20 @@ impl InitializeResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn negotiation_requires_an_intersection_including_minor_versions() {
+        let v = |minor| ProtocolVersion { major: 1, minor };
+        let range = |lo, hi| ProtocolRange {
+            minimum: v(lo),
+            maximum: v(hi),
+        };
+        assert!(range(0, 0).select(range(1, 1)).is_err());
+        assert!(range(2, 4).select(range(0, 1)).is_err());
+        assert!(range(0, 4).select(range(3, 2)).is_err());
+        assert_eq!(range(1, 3).select(range(2, 4)).unwrap(), v(3));
+        assert_eq!(range(0, 1).select(range(1, 2)).unwrap(), v(1));
+    }
 
     #[test]
     fn request_ids_and_negotiation_fail_closed() {

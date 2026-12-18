@@ -31,7 +31,9 @@ Raw → EntityResolved → ContextEnriched → CausalityScored → FullyEnriched
 A generic `data` payload carries any domain, and `schema_id` / `schema_version`
 say how to validate it. `OccurrenceType` is a `domain.action` string whose
 category is derived by prefix — `kernel.oom` → `ResourceExhaustion` — so a new
-event type is categorized by naming, not by registration.
+event type is categorized by naming, not by registration. Both schema fields
+are required even when `data` is absent. An explicit JSON `null` payload stays
+distinct from absence across a round trip. A cluster is optional.
 
 A **SemanticFact** is the typed claim:
 
@@ -59,12 +61,14 @@ Every product today ships its own event shape, and authority is whatever string
 fits. The protocol answers with one shape and one line a producer may not
 cross:
 
-- **A product names itself.** `Product::new("example")`. There is no list of
+- **A product names itself.** `Product::new("example")?` accepts a nonblank,
+  single-line name. There is no list of
   products here, and no product-to-relation authority grammar — a product
   declares its own authority, in its own repository.
-- **A producer states facts, never reasoning.** The `error` block is facts;
-  `reasoning` is downstream's. The enrichment state is the line between them —
-  `validate()` refuses `reasoning` before causality.
+- **A producer states facts, never reasoning.** Builders and decoders reject
+  `fact_source` on raw events. Typed provenance starts at `EntityResolved`.
+  Reasoning, possible causes, impact and suggested fixes require at least
+  `CausalityScored`. A reported error cause is distinct from a hypothesis.
 - **`validate_fact` is the law** — what a fact *is*. What a product *may assert*
   is the product's law, elsewhere.
 
@@ -77,8 +81,8 @@ cross:
 One loop of work forms a stack, rebuilt from two fields already on the
 occurrence:
 
-- **`causation_id`** — the single parent, the occurrence this one directly
-  caused. Follow it back and you reach the root.
+- **`causation_id`** — the parent that directly caused this occurrence.
+  Follow it back and you reach the root.
 - **`correlation_keys`** — the name of the stack. By convention the operation id
   rides here, so every occurrence in one loop shares the key.
 
@@ -87,9 +91,9 @@ occurrence:
 *Fig. 02 / `Chain::stack(key, occurrences)` rebuilds the loop root-first. A cycle has no root, and stacks nothing.*
 
 `Chain::stack(key, occurrences)` collects the occurrences carrying a key and
-orders them root-first by causation; an occurrence whose causation names
-something outside the set is the root of what is known, and a cycle (no root)
-stacks nothing.
+orders them root-first by causation. A parent outside the set marks the start
+of what is known. The result is one complete path or `None`: no matches,
+duplicate ids, forks, cycles and disconnected paths never yield a partial stack.
 
 ---
 
@@ -107,12 +111,19 @@ enrichment — the thing that becomes a typed `SemanticFact`.
 *Fig. 03 / The observability plan already drew the line: operational logs cannot substitute for signed evidence.*
 
 A transition that matters is emitted as an `Occurrence`, not just logged.
+An occurrence is not itself a signed statement. For statement transport the
+producer places the occurrence object in the statement's `payload`, under a
+schema for that envelope. The occurrence's own schema describes its `data`.
+The producer validates that domain data against the destination's canonical
+JSON rules before signing. Scores use integer `confidence_bps` from 0 to
+10,000 (87% is 8700), including on cause references and pattern matches.
+Signing, admission and storage remain outside this crate.
 
 ---
 
 <sub>05 / THE WIRE CONTRACTS</sub>
 
-## Two contracts carry them.
+## Work and worker messages.
 
 - `work.v1` — `work.describe` / `current` / `observe` / `explain` / `close`: a
   work-contract tool owns specifications, work, obligations, gates, receipts
@@ -123,6 +134,15 @@ A transition that matters is emitted as an `Occurrence`, not just logged.
 
 Strict `Content-Length` framing, JSON-RPC envelopes, typed references, canonical
 digests, and compatibility fixtures round them out.
+
+Neither contract transports occurrences or semantic projections implicitly.
+The work and worker protocols remain at 1.0; negotiation requires overlapping
+version ranges, including the minor versions. Projections have their own
+`protocol` marker, `"semantic-projection.v2"`, for self-declared product names.
+This replaces the old numeric version object. Readers of the two projection
+formats reject each other's messages. Upgrade projection producers and readers
+together; the protocol no longer decides which product may assert a relation.
+Errors owned by this crate now report `false-protocol` as their authority.
 
 ---
 
@@ -160,8 +180,8 @@ And it stays clean by law:
 
 ## Use
 
-The crate is released independently; products consume the tag, never another
-product's source tree:
+The crate is released independently. Once the release tag exists, products
+consume the tag, never another product's source tree:
 
 ```toml
 false-protocol = { version = "0.2.0", git = "https://github.com/false-systems/false-protocol.git", tag = "v0.2.0" }

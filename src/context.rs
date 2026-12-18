@@ -50,7 +50,12 @@ impl ExecutionContextEnvelope {
         })?;
         if let Some(work) = &self.work {
             work.validate().map_err(|error| {
-                ProtocolError::new(ErrorCode::InvalidRequest, error.to_string(), false, "false-protocol")
+                ProtocolError::new(
+                    ErrorCode::InvalidRequest,
+                    error.to_string(),
+                    false,
+                    "false-protocol",
+                )
             })?;
         }
         let expected = sha256_without(self, "context_digest")?;

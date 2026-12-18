@@ -51,11 +51,6 @@ impl ProtocolError {
     }
 
     pub fn internal(message: impl Into<String>) -> Self {
-        Self::new(
-            ErrorCode::InternalError,
-            message,
-            false,
-            "false-protocol",
-        )
+        Self::new(ErrorCode::InternalError, message, false, "false-protocol")
     }
 }

@@ -2,11 +2,9 @@
 //!
 //! An occurrence points at the one that directly caused it (`causation_id`),
 //! and every occurrence in one loop carries the same correlation key — by
-//! convention, the operation id. That is enough to rebuild the stack: the root
-//! is the occurrence nothing in the set points at, and each occurrence after it
-//! names its predecessor as its causation.
+//! convention, the operation id. Only a single complete path forms a stack.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::Occurrence;
 
@@ -14,41 +12,42 @@ use super::Occurrence;
 /// the causation of the next. `key` is the correlation key that names the stack.
 pub struct Chain {
     pub key: String,
-    pub occurrences: Vec<Occurrence>,
+    occurrences: Vec<Occurrence>,
 }
 
 impl Chain {
     /// Rebuild the stack of the occurrences in `occurrences` that carry `key`,
-    /// in causal order (root first). Returns `None` when none carry the key or
-    /// there is no root (every candidate is the causation of another in the
-    /// set). Occurrences whose causation names an id outside the set still
-    /// stack: the first such occurrence is the root of what is known.
+    /// in causal order (root first). An external parent is a valid boundary.
+    /// Return `None` for no matches, duplicate IDs, forks, cycles or gaps.
     pub fn stack(key: &str, occurrences: Vec<Occurrence>) -> Option<Chain> {
-        let in_chain: Vec<Occurrence> = occurrences
+        let mut by_id = HashMap::new();
+        let mut parents = HashSet::new();
+        for event in occurrences
             .into_iter()
             .filter(|o| o.correlation_keys.iter().any(|k| k == key))
-            .collect();
-        if in_chain.is_empty() {
+        {
+            if let Some(parent) = &event.causation_id {
+                if !parents.insert(parent.clone()) {
+                    return None;
+                }
+            }
+            if by_id.insert(event.id.clone(), event).is_some() {
+                return None;
+            }
+        }
+        // Walk backwards from a leaf, consuming each event at most once.
+        // Any leftovers mean we only found part of the requested evidence.
+        let leaf = by_id.keys().find(|id| !parents.contains(*id))?.clone();
+        let mut occurrences = Vec::with_capacity(by_id.len());
+        let mut next = by_id.remove(&leaf);
+        while let Some(event) = next {
+            next = event.causation_id.as_ref().and_then(|id| by_id.remove(id));
+            occurrences.push(event);
+        }
+        if !by_id.is_empty() {
             return None;
         }
-        let ids: HashSet<&str> = in_chain.iter().map(|o| o.id.as_str()).collect();
-        let root = in_chain
-            .iter()
-            .find(|o| match &o.causation_id {
-                None => true,
-                Some(c) => !ids.contains(c.as_str()),
-            })?
-            .clone();
-
-        let mut occurrences = vec![root.clone()];
-        let mut current = root.id;
-        while let Some(next) = in_chain
-            .iter()
-            .find(|o| o.causation_id.as_deref() == Some(current.as_str()))
-        {
-            occurrences.push(next.clone());
-            current = next.id.clone();
-        }
+        occurrences.reverse();
         Some(Chain {
             key: key.to_string(),
             occurrences,
@@ -70,7 +69,7 @@ impl Chain {
     }
 
     pub fn is_empty(&self) -> bool {
-        false
+        self.occurrences.is_empty()
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Occurrence> {
@@ -123,6 +122,23 @@ mod tests {
         let a = occ("a", Some("b"));
         let b = occ("b", Some("a"));
         assert!(Chain::stack("op-1", vec![a, b]).is_none());
+    }
+
+    #[test]
+    fn never_returns_a_partial_stack() {
+        let a = occ("a", None);
+        let b = occ("b", Some("a"));
+        let c = occ("c", Some("a"));
+        for events in [
+            vec![a.clone(), b.clone(), c.clone()],
+            vec![a.clone(), c, b.clone()],
+            vec![a.clone(), occ("d", Some("external"))],
+            vec![a.clone(), b.clone(), b],
+            vec![a.clone(), occ("a", Some("a"))],
+            vec![a, occ("x", Some("y")), occ("y", Some("x"))],
+        ] {
+            assert!(Chain::stack("op-1", events).is_none());
+        }
     }
 
     #[test]

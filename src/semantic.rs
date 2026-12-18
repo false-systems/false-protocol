@@ -115,12 +115,29 @@ pub enum Relation {
 /// of a fact — not which products exist or what each may assert. A product
 /// names itself, and its authority grammar lives in its own repository.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
-#[serde(transparent)]
+#[serde(try_from = "String")]
 pub struct Product(String);
 
+impl TryFrom<String> for Product {
+    type Error = SemanticError;
+
+    fn try_from(id: String) -> Result<Self, Self::Error> {
+        Self::new(id)
+    }
+}
+
 impl Product {
-    pub fn new(id: impl Into<String>) -> Self {
-        Self(id.into())
+    pub fn new(id: impl Into<String>) -> Result<Self, SemanticError> {
+        let id = id.into();
+        if id.trim().is_empty()
+            || id.contains(char::is_control)
+            || id.contains(['\u{2028}', '\u{2029}'])
+        {
+            return Err(SemanticError::InvalidPayload(
+                "product name must be nonempty and fit one line".into(),
+            ));
+        }
+        Ok(Self(id))
     }
 
     pub fn as_str(&self) -> &str {
@@ -192,9 +209,17 @@ pub fn validate_fact(fact: &SemanticFact) -> Result<(), SemanticError> {
     }
 }
 
+/// Projections with self-declared product names cannot be decoded by v1 readers.
+/// Keep their format independent of work/worker negotiation.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub enum ProjectionFormat {
+    #[serde(rename = "semantic-projection.v2")]
+    V2,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SemanticProjection {
-    pub protocol: ProtocolVersion,
+    pub protocol: ProjectionFormat,
     pub entities: Vec<EntityRef>,
     pub facts: Vec<SemanticFact>,
 }
@@ -211,7 +236,7 @@ impl SemanticProjection {
             unique.insert(fact);
         }
         Ok(Self {
-            protocol: ProtocolVersion::V1,
+            protocol: ProjectionFormat::V2,
             entities: entities.into_iter().collect(),
             facts: unique.into_iter().collect(),
         })
@@ -257,7 +282,7 @@ mod tests {
 
     fn source() -> FactSource {
         FactSource {
-            product: Product::new("example"),
+            product: Product::new("example").unwrap(),
             source_entity: None,
             event_sequence: None,
         }
@@ -317,8 +342,34 @@ mod tests {
             Relation::Executes,
             EntityRef::Work("work_01".parse().unwrap()),
         );
-        item.source.product = Product::new("example");
+        item.source.product = Product::new("example").unwrap();
         assert!(SemanticProjection::derive([item]).is_ok());
+    }
+
+    #[test]
+    fn projection_format_is_distinct_from_the_v1_worker_protocol() {
+        let projection = SemanticProjection::derive([fact(
+            EntityRef::WorkerRun("run_01".parse().unwrap()),
+            Relation::Executes,
+            EntityRef::Work("work_01".parse().unwrap()),
+        )])
+        .unwrap();
+        let mut wire = serde_json::to_value(&projection).unwrap();
+        assert_eq!(wire["protocol"], "semantic-projection.v2");
+        assert_eq!(
+            serde_json::from_value::<SemanticProjection>(wire.clone()).unwrap(),
+            projection
+        );
+        wire["protocol"] = serde_json::json!({"major":1, "minor":0});
+        assert!(serde_json::from_value::<SemanticProjection>(wire).is_err());
+    }
+
+    #[test]
+    fn product_names_must_fit_one_display_row() {
+        for name in [" ", "first\nsecond", "a\rb"] {
+            assert!(Product::new(name).is_err());
+            assert!(serde_json::from_value::<Product>(serde_json::json!(name)).is_err());
+        }
     }
 
     #[test]
