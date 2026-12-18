@@ -2,6 +2,7 @@ pub mod context;
 pub mod digest;
 pub mod error;
 pub mod framing;
+pub mod occurrence;
 pub mod plugin;
 pub mod work;
 pub mod worker;
