@@ -155,6 +155,25 @@ formats reject each other's messages. Upgrade projection producers and readers
 together; the protocol no longer decides which product may assert a relation.
 Errors owned by this crate now report `false-protocol` as their authority.
 
+### Canonical bytes and digest contracts
+
+For new JSON contracts use `digest::jcs`: [RFC 8785](https://www.rfc-editor.org/rfc/rfc8785)
+key order (UTF-16 code units), string escaping and array order, restricted to
+integers from −9,007,199,254,740,991 through 9,007,199,254,740,991. Decimal
+and exponent forms are refused. Explicit null and an absent field differ.
+
+Use `canonical_json_from_slice` or `sha256_from_slice` on received bytes,
+**before** parsing them into a map. Duplicate keys, including escaped spellings,
+are rejected at any depth. Use `canonical_json`, `sha256` or `sha256_without`
+on already constructed JSON values only. These cannot recover discarded keys
+or distinguish a non-finite Rust float converted to null from intentional null.
+
+Select the encoder and hash contract explicitly. The `sha256:` prefix names the hash
+algorithm, not the encoding. Existing users of the old digest helpers must use
+`digest::v1` to reproduce their bytes. Gate receipt IDs and v1 execution
+contexts keep their original ordering and numeric domain. Continue to call
+`gate_receipt_digest` for receipts: it also selects the covered fields.
+
 ---
 
 <sub>06 / BOUNDARIES + CLEAN-LINES</sub>
