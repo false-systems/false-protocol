@@ -92,6 +92,7 @@ mod tests {
             "9007199254740992",
             "-9007199254740992",
             "18446744073709551616",
+            "1844674407370955161618446744073709551616",
             "null true",
             r#""\uD800""#,
         ] {
@@ -107,6 +108,13 @@ mod tests {
             jcs::sha256_from_slice(input).unwrap(),
             "sha256:4020141b34d827912500c2b67d60e0293a3f5ade1a73cef960658698585ac13b"
         );
+    }
+
+    #[test]
+    fn numeric_looking_objects_are_not_number_tokens() {
+        let object = br#"{"$serde_json::private::Number":"1.5"}"#;
+        assert_eq!(canonical_json_from_slice(object).unwrap(), object);
+        assert!(canonical_json_from_slice(b"1.5").is_err());
     }
 
     #[test]

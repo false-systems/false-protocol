@@ -21,13 +21,14 @@ fn invalid(error: impl fmt::Display) -> ProtocolError {
 
 /// Canonicalize JSON on the wire, rejecting duplicate names at every depth.
 pub fn canonical_json_from_slice(input: &[u8]) -> Result<Vec<u8>, ProtocolError> {
-    let Canonical(bytes) = serde_json::from_slice(&integer_zeros(input)).map_err(invalid)?;
+    let Canonical(bytes) = serde_json::from_slice(&check_numbers(input)?).map_err(invalid)?;
     Ok(bytes)
 }
 
-// serde_json delivers integer -0 as a float, indistinguishable from -0.0.
-// Normalize only the complete integer token, never quoted text or an exponent.
-fn integer_zeros(input: &[u8]) -> Cow<'_, [u8]> {
+// Inspect number tokens before serde_json can present -0 as a float or,
+// with arbitrary_precision enabled by a caller, a decimal as a synthetic map.
+// The decoder still checks JSON syntax, including leading zeros and escapes.
+fn check_numbers(input: &[u8]) -> Result<Cow<'_, [u8]>, ProtocolError> {
     let mut bytes = Cow::Borrowed(input);
     let mut quoted = false;
     let mut i = 0;
@@ -35,18 +36,26 @@ fn integer_zeros(input: &[u8]) -> Cow<'_, [u8]> {
         match input[i] {
             b'\\' if quoted => i += 1,
             b'"' => quoted = !quoted,
-            b'-' if !quoted
-                && input.get(i + 1) == Some(&b'0')
-                && (i == 0 || b" \t\r\n[:,".contains(&input[i - 1]))
-                && (i + 2 == input.len() || b" \t\r\n,]}".contains(&input[i + 2])) =>
-            {
-                bytes.to_mut()[i] = b' ';
+            b'-' | b'0'..=b'9' if !quoted => {
+                let start = i;
+                while i < input.len() && !b" \t\r\n,]}".contains(&input[i]) {
+                    i += 1;
+                }
+                let token = std::str::from_utf8(&input[start..i]).map_err(invalid)?;
+                let number = token.parse::<i64>().map_err(invalid)?;
+                if number.unsigned_abs() > (1 << 53) - 1 {
+                    return Err(invalid("JSON integer outside safe range"));
+                }
+                if token == "-0" {
+                    bytes.to_mut()[start] = b' ';
+                }
+                continue;
             }
             _ => {}
         }
         i += 1;
     }
-    bytes
+    Ok(bytes)
 }
 
 /// For values created as JSON. Use `canonical_json_from_slice` on received
@@ -107,9 +116,6 @@ impl<'de> Visitor<'de> for Encoder {
     }
 
     fn visit_i64<E: Error>(self, value: i64) -> Result<Canonical, E> {
-        if value.unsigned_abs() > (1 << 53) - 1 {
-            return Err(E::custom("JSON integer outside safe range"));
-        }
         Ok(Canonical(value.to_string().into_bytes()))
     }
 
