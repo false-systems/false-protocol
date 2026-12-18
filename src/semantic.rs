@@ -25,11 +25,6 @@ pub enum SemanticError {
         relation: Relation,
         object: &'static str,
     },
-    #[error("conflicting fact authority: product {product:?} cannot author {relation:?}")]
-    ConflictingAuthority {
-        product: Product,
-        relation: Relation,
-    },
     #[error("digest mismatch: expected `{expected}`, observed `{observed}`")]
     DigestMismatch { expected: String, observed: String },
     #[error("invalid protocol payload: {0}")]
@@ -116,22 +111,27 @@ pub enum Relation {
     SealedBy,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
-#[serde(rename_all = "snake_case")]
-pub enum Product {
-    Teko,
-    Toimija,
-    Worker,
-    Kisko,
-    Sauma,
-    Sykli,
-    Ohjaa,
-    Vessa,
-    Habitat,
-    Client,
-    Backend,
-    Ahti,
-    Tapio,
+/// A product's own name, as it self-declares. The protocol defines the *shape*
+/// of a fact — not which products exist or what each may assert. A product
+/// names itself, and its authority grammar lives in its own repository.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Product(String);
+
+impl Product {
+    pub fn new(id: impl Into<String>) -> Self {
+        Self(id.into())
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for Product {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.0)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
@@ -192,57 +192,6 @@ pub fn validate_fact(fact: &SemanticFact) -> Result<(), SemanticError> {
     }
 }
 
-fn validate_fact_source(fact: &SemanticFact) -> Result<(), SemanticError> {
-    use Product::*;
-    use Relation::*;
-    let allowed = match fact.source.product {
-        Teko => matches!(
-            fact.relation,
-            Implements | BoundTo | Requires | Verifies | Supports | Closes | SealedBy
-        ),
-        Toimija => matches!(
-            fact.relation,
-            BoundTo | TransformsFrom | TransformsTo | Invalidates
-        ),
-        Worker | Kisko => matches!(
-            fact.relation,
-            Executes
-                | BoundTo
-                | ContainsAction
-                | CausedBy
-                | TransformsFrom
-                | TransformsTo
-                | Supports
-                | SealedBy
-        ),
-        Sauma => fact.relation == SealedBy,
-        // The SDLC tools and the platform. Proposed grammar; the owner ratifies.
-        Sykli => matches!(
-            fact.relation,
-            Verifies | Supports | Requires | Invalidates | SealedBy
-        ),
-        Ohjaa => matches!(fact.relation, Supports | Invalidates),
-        Vessa => matches!(fact.relation, CausedBy | Supports),
-        Habitat => matches!(
-            fact.relation,
-            Executes | BoundTo | ContainsAction | CausedBy | SealedBy
-        ),
-        Client => fact.relation == BoundTo,
-        Backend => fact.relation == Supports,
-        Tapio => matches!(fact.relation, CausedBy | Supports),
-        // Ahti stores truth claims; it authors none.
-        Ahti => false,
-    };
-    if allowed {
-        Ok(())
-    } else {
-        Err(SemanticError::ConflictingAuthority {
-            product: fact.source.product,
-            relation: fact.relation,
-        })
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SemanticProjection {
     pub protocol: ProtocolVersion,
@@ -256,7 +205,6 @@ impl SemanticProjection {
         let mut unique = BTreeSet::new();
         for fact in facts {
             validate_fact(&fact)?;
-            validate_fact_source(&fact)?;
             entities.insert(fact.subject.clone());
             entities.insert(fact.object.clone());
             entities.extend(fact.evidence.iter().cloned().map(EntityRef::Evidence));
@@ -278,7 +226,7 @@ impl SemanticProjection {
                     display_ref(&fact.subject),
                     fact.relation,
                     display_ref(&fact.object),
-                    format!("{:?}", fact.source.product).to_ascii_lowercase()
+                    fact.source.product.as_str()
                 )
             })
             .collect::<Vec<_>>()
@@ -309,7 +257,7 @@ mod tests {
 
     fn source() -> FactSource {
         FactSource {
-            product: Product::Teko,
+            product: Product::new("teko"),
             source_entity: None,
             event_sequence: None,
         }
@@ -360,27 +308,16 @@ mod tests {
     }
 
     #[test]
-    fn projection_rejects_conflicting_product_authority() {
+    fn any_self_declared_product_validates_by_shape() {
+        // Authority is a product's own concern, not the protocol's: any product
+        // may name itself, and a fact is judged by its shape (validate_fact),
+        // not by a hard-coded product grammar.
         let mut item = fact(
             EntityRef::WorkerRun("run_01".parse().unwrap()),
             Relation::Executes,
             EntityRef::Work("work_01".parse().unwrap()),
         );
-        item.source.product = Product::Teko;
-        assert!(matches!(
-            SemanticProjection::derive([item]),
-            Err(SemanticError::ConflictingAuthority { .. })
-        ));
-    }
-
-    #[test]
-    fn neutral_workers_may_author_worker_facts() {
-        let mut item = fact(
-            EntityRef::WorkerRun("run_01".parse().unwrap()),
-            Relation::Executes,
-            EntityRef::Work("work_01".parse().unwrap()),
-        );
-        item.source.product = Product::Worker;
+        item.source.product = Product::new("sykli");
         assert!(SemanticProjection::derive([item]).is_ok());
     }
 

@@ -847,7 +847,7 @@ mod tests {
         let occ = Occurrence::new("sykli", OccurrenceType::SYKLI_CHECK_FINISHED)
             .with_schema("dev.falsesystems.check", "1")
             .with_fact_source(FactSource {
-                product: Product::Sykli,
+                product: Product::new("sykli"),
                 source_entity: None,
                 event_sequence: Some(7),
             })
@@ -856,7 +856,7 @@ mod tests {
         let json = serde_json::to_string(&occ).unwrap();
         let back: Occurrence = serde_json::from_str(&json).unwrap();
         let fs = back.fact_source.unwrap();
-        assert_eq!(fs.product, Product::Sykli);
+        assert_eq!(fs.product, Product::new("sykli"));
         assert_eq!(fs.event_sequence, Some(7));
     }
 
